@@ -1,0 +1,241 @@
+import { PrismaClient } from '@prisma/client';
+import { logger } from '../utils/logger';
+
+const prisma = new PrismaClient();
+
+export class BarcodeScanService {
+  // Обработка отсканированного штрих-кода
+  static async processScannedBarcode(
+    barcode: string, 
+    sessionId: string, 
+    userId: string,
+    location?: string,
+    quantity: number = 1
+  ): Promise<any> {
+    try {
+      logger.info(`Processing scanned barcode: ${barcode} for session: ${sessionId}`);
+      
+      // Поиск товара по штрих-коду
+      const product = await prisma.product.findFirst({
+        where: { userId, barcode }
+      });
+      
+      if (!product) {
+        logger.warn(`Product not found for barcode: ${barcode}`);
+        return {
+          success: false,
+          barcode,
+          message: 'Товар не найден',
+          product: null
+        };
+      }
+      
+      // Обновление сессии сканирования
+      const session = await prisma.scanSession.findUnique({
+        where: { id: sessionId, userId }
+      });
+      
+      if (session && session.status === 'ACTIVE') {
+        const scannedItems = session.scannedItems as any[];
+        const newItem = {
+          barcode,
+          productId: product.id,
+          quantity,
+          scannedAt: new Date(),
+          location
+        };
+        
+        scannedItems.push(newItem);
+        
+        await prisma.scanSession.update({
+          where: { id: sessionId },
+          data: { scannedItems }
+        });
+        
+        logger.info(`Added item to scan session: ${product.name} (${quantity})`);
+      }
+      
+      // Обновление остатков (если это приемка)
+      if (session?.type === 'RECEIVING') {
+        await this.updateInventoryOnReceiving(product.id, quantity);
+      }
+      
+      return {
+        success: true,
+        barcode,
+        product,
+        quantity,
+        location,
+        message: 'Штрих-код успешно обработан'
+      };
+      
+    } catch (error) {
+      logger.error('Error processing scanned barcode:', error);
+      throw new Error('Ошибка обработки штрих-кода');
+    }
+  }
+  
+  // Обновление остатков при приемке
+  private static async updateInventoryOnReceiving(productId: string, quantity: number): Promise<void> {
+    try {
+      const inventory = await prisma.inventory.findUnique({
+        where: { productId }
+      });
+      
+      if (inventory) {
+        await prisma.inventory.update({
+          where: { productId },
+          data: {
+            quantity: inventory.quantity + quantity,
+            availableQuantity: inventory.availableQuantity + quantity,
+            lastUpdated: new Date()
+          }
+        });
+      } else {
+        await prisma.inventory.create({
+          data: {
+            productId,
+            quantity,
+            availableQuantity: quantity,
+            reservedQuantity: 0
+          }
+        });
+      }
+      
+      logger.info(`Updated inventory for product ${productId}: +${quantity}`);
+    } catch (error) {
+      logger.error('Error updating inventory:', error);
+    }
+  }
+  
+  // Валидация штрих-кода
+  static validateBarcode(barcode: string): boolean {
+    // Проверка формата штрих-кода
+    if (!barcode || barcode.length < 3) {
+      return false;
+    }
+    
+    // Проверка на числовые штрих-коды (EAN, UPC)
+    if (/^\d{8,13}$/.test(barcode)) {
+      return this.validateEAN(barcode);
+    }
+    
+    // Проверка на алфавитно-цифровые (Code 128, Code 39)
+    if (/^[A-Z0-9\-_]{3,20}$/i.test(barcode)) {
+      return true;
+    }
+    
+    return false;
+  }
+  
+  // Валидация EAN штрих-кода
+  private static validateEAN(barcode: string): boolean {
+    if (barcode.length !== 8 && barcode.length !== 13) {
+      return false;
+    }
+    
+    // Проверка контрольной суммы
+    const digits = barcode.split('').map(Number);
+    const checkDigit = digits.pop()!;
+    
+    let sum = 0;
+    for (let i = 0; i < digits.length; i++) {
+      const value = digits[i] ?? 0;
+      sum += value * (i % 2 === 0 ? 1 : 3);
+    }
+    
+    const calculatedCheckDigit = (10 - (sum % 10)) % 10;
+    return checkDigit === calculatedCheckDigit;
+  }
+  
+  // Получение статистики сканирования
+  static async getScanStatistics(userId: string, period: string = 'today'): Promise<any> {
+    try {
+      const now = new Date();
+      let startDate: Date;
+      
+      switch (period) {
+        case 'today':
+          startDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+          break;
+        case 'week':
+          startDate = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+          break;
+        case 'month':
+          startDate = new Date(now.getFullYear(), now.getMonth(), 1);
+          break;
+        default:
+          startDate = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+      }
+      
+      const sessions = await prisma.scanSession.findMany({
+        where: {
+          userId,
+          startedAt: { gte: startDate }
+        }
+      });
+      
+      let totalScanned = 0;
+      let totalProducts = 0;
+      const productsCount: Record<string, number> = {};
+      
+      sessions.forEach((session: any) => {
+        const items = session.scannedItems as any[];
+        totalScanned += items.length;
+        
+        items.forEach((item: any) => {
+          if (item.productId) {
+            productsCount[item.productId] = (productsCount[item.productId] || 0) + item.quantity;
+          }
+        });
+      });
+      
+      totalProducts = Object.keys(productsCount).length;
+      
+      return {
+        totalSessions: sessions.length,
+        totalScanned,
+        totalProducts,
+        productsCount,
+        period
+      };
+      
+    } catch (error) {
+      logger.error('Error getting scan statistics:', error);
+      throw new Error('Ошибка получения статистики сканирования');
+    }
+  }
+  
+  // Экспорт данных сканирования
+  static async exportScanData(userId: string, sessionId?: string): Promise<any> {
+    try {
+      const where: any = { userId };
+      if (sessionId) {
+        where.id = sessionId;
+      }
+      
+      const sessions = await prisma.scanSession.findMany({
+        where,
+        include: {
+          scanner: true
+        },
+        orderBy: { startedAt: 'desc' }
+      });
+      
+      return sessions.map((session: any) => ({
+        id: session.id,
+        type: session.type,
+        status: session.status,
+        startedAt: session.startedAt,
+        completedAt: session.completedAt,
+        scanner: session.scanner?.name || 'Не указан',
+        scannedItems: session.scannedItems,
+        totalItems: (session.scannedItems as any[]).length
+      }));
+      
+    } catch (error) {
+      logger.error('Error exporting scan data:', error);
+      throw new Error('Ошибка экспорта данных сканирования');
+    }
+  }
+} 

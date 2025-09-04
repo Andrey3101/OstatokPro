@@ -1,0 +1,479 @@
+// Обновленная схема Prisma с поддержкой архитектуры компаний
+// Дата: $(date)
+// Описание: Многопользовательская система с изоляцией по компаниям
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// =====================================================
+// ENUM типы
+// =====================================================
+
+enum CompanyType {
+  individual    // ИП
+  llc          // ООО
+  jsc          // АО
+  partnership  // Партнерство
+  other        // Другое
+}
+
+enum CompanyStatus {
+  active       // Активна
+  suspended    // Приостановлена
+  inactive     // Неактивна
+  pending      // Ожидает активации
+  blocked      // Заблокирована
+}
+
+enum IntegrationType {
+  ozon           // Ozon
+  wildberries    // Wildberries
+  yandex_market  // Яндекс.Маркет
+  avito          // Авито
+  aliexpress     // AliExpress
+  custom         // Кастомная интеграция
+}
+
+enum IntegrationStatus {
+  active       // Активна
+  inactive     // Неактивна
+  error        // Ошибка
+  syncing      // Синхронизация
+  maintenance  // Техобслуживание
+}
+
+enum UserRole {
+  owner        // Владелец компании
+  admin        // Администратор
+  manager      // Менеджер
+  user         // Обычный пользователь
+}
+
+// =====================================================
+// Основные модели
+// =====================================================
+
+model Company {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  legalName String?
+  companyType CompanyType @default(llc)
+  status    CompanyStatus @default(pending)
+  
+  // Юридическая информация
+  inn       String?  @unique
+  kpp       String?
+  ogrn      String?
+  legalAddress String?
+  actualAddress String?
+  
+  // Контактная информация
+  phone     String?
+  email     String?  @unique
+  website   String?
+  
+  // Банковская информация
+  bankName  String?
+  bankAccount String?
+  bik       String?
+  correspondentAccount String?
+  
+  // Настройки
+  timezone  String   @default("Europe/Moscow")
+  currency  String   @default("RUB")
+  language  String   @default("ru")
+  
+  // Лимиты и квоты
+  maxUsers  Int      @default(5)
+  maxProducts Int    @default(1000)
+  maxWarehouses Int  @default(3)
+  storageLimitGb Int @default(10)
+  
+  // Метаданные
+  logoUrl   String?
+  description String?
+  tags      String[]
+  
+  // Системные поля
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  createdBy String?
+  updatedBy String?
+  
+  // Связи
+  users     User[]
+  warehouses Warehouse[]
+  products  Product[]
+  customers Customer[]
+  orders    Order[]
+  inventory Inventory[]
+  scanSessions ScanSession[]
+  logisticsProviders LogisticsProvider[]
+  automationRules AutomationRule[]
+  
+  // Профиль и настройки
+  profile   CompanyProfile?
+  settings  CompanySetting[]
+  integrations CompanyIntegration[]
+  subscriptions CompanySubscription[]
+  
+  @@map("companies")
+}
+
+model CompanyProfile {
+  id        String   @id @default(cuid())
+  companyId String   @unique
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  
+  // Основная информация
+  industry  String?
+  businessModel String?
+  targetAudience String?
+  
+  // Статистика
+  foundedYear Int?
+  employeeCount Int?
+  annualRevenue Decimal?
+  
+  // География
+  regions   String[]
+  countries String[]
+  
+  // Специализация
+  mainCategories String[]
+  specializations String[]
+  
+  // Дополнительно
+  achievements String[]
+  certifications String[]
+  partnerships String[]
+  
+  // Системные поля
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  @@map("company_profiles")
+}
+
+model CompanySetting {
+  id        String   @id @default(cuid())
+  companyId String
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  
+  // Основные настройки
+  settingKey String
+  settingValue String?
+  settingType String @default("string") // string, number, boolean, json
+  isEncrypted Boolean @default(false)
+  
+  // Метаданные
+  description String?
+  category   String @default("general")
+  isRequired Boolean @default(false)
+  isEditable Boolean @default(true)
+  
+  // Системные поля
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  createdBy String?
+  updatedBy String?
+  
+  // Ограничения
+  @@unique([companyId, settingKey])
+  @@map("company_settings")
+}
+
+model CompanyIntegration {
+  id        String   @id @default(cuid())
+  companyId String
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  
+  // Основная информация
+  integrationType IntegrationType
+  integrationName String
+  status    IntegrationStatus @default(inactive)
+  
+  // API настройки
+  apiKey    String?
+  apiSecret String?
+  apiUrl    String?
+  accessToken String?
+  refreshToken String?
+  
+  // Настройки синхронизации
+  syncEnabled Boolean @default(false)
+  syncIntervalMinutes Int @default(60)
+  lastSyncAt DateTime?
+  nextSyncAt DateTime?
+  
+  // Лимиты API
+  rateLimitPerHour Int?
+  rateLimitPerDay Int?
+  currentUsageHour Int @default(0)
+  currentUsageDay Int @default(0)
+  
+  // Метаданные
+  description String?
+  webhookUrl String?
+  callbackUrl String?
+  
+  // Системные поля
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  createdBy String?
+  updatedBy String?
+  
+  // Ограничения
+  @@unique([companyId, integrationType])
+  @@map("company_integrations")
+}
+
+model CompanySubscription {
+  id        String   @id @default(cuid())
+  companyId String
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  
+  // Тарифная информация
+  planName  String
+  planVersion String @default("1.0")
+  
+  // Стоимость
+  monthlyPrice Decimal?
+  yearlyPrice Decimal?
+  currency  String @default("RUB")
+  
+  // Период действия
+  startDate DateTime
+  endDate   DateTime?
+  isActive  Boolean @default(true)
+  autoRenewal Boolean @default(true)
+  
+  // Лимиты тарифа
+  maxUsers  Int?
+  maxProducts Int?
+  maxWarehouses Int?
+  storageLimitGb Int?
+  apiCallsPerMonth Int?
+  
+  // Дополнительные возможности
+  features  String[]
+  addons    String[]
+  
+  // Системные поля
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  createdBy String?
+  updatedBy String?
+  
+  @@map("company_subscriptions")
+}
+
+// =====================================================
+// Обновленные модели пользователей
+// =====================================================
+
+model User {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  password  String
+  firstName String
+  lastName  String
+  phone     String?
+  
+  // Роль в компании
+  companyId String?
+  company   Company? @relation(fields: [companyId], references: [id])
+  roleInCompany UserRole @default(user)
+  
+  // Статус
+  isActive  Boolean  @default(true)
+  isVerified Boolean @default(false)
+  lastLoginAt DateTime?
+  
+  // Системные поля
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  // Связи
+  profile   UserProfile?
+  settings  UserSetting[]
+  loginHistory LoginHistory[]
+  
+  // Созданные записи
+  createdCompanies Company[] @relation("CompanyCreator")
+  updatedCompanies Company[] @relation("CompanyUpdater")
+  createdSettings CompanySetting[] @relation("SettingCreator")
+  updatedSettings CompanySetting[] @relation("SettingUpdater")
+  createdIntegrations CompanyIntegration[] @relation("IntegrationCreator")
+  updatedIntegrations CompanyIntegration[] @relation("IntegrationUpdater")
+  createdSubscriptions CompanySubscription[] @relation("SubscriptionCreator")
+  updatedSubscriptions CompanySubscription[] @relation("SubscriptionUpdater")
+  
+  @@map("users")
+}
+
+// =====================================================
+// Обновленные модели с привязкой к компаниям
+// =====================================================
+
+model Warehouse {
+  id        String   @id @default(cuid())
+  name      String
+  address   String
+  warehouseType WarehouseType
+  companyId String
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  
+  // Остальные поля остаются без изменений
+  // ... existing fields ...
+  
+  @@map("warehouses")
+}
+
+model Product {
+  id        String   @id @default(cuid())
+  name      String
+  sku       String   @unique
+  companyId String
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  
+  // Остальные поля остаются без изменений
+  // ... existing fields ...
+  
+  @@map("products")
+}
+
+model Customer {
+  id        String   @id @default(cuid())
+  firstName String
+  lastName  String
+  email     String
+  phone     String?
+  companyId String
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  
+  // Остальные поля остаются без изменений
+  // ... existing fields ...
+  
+  @@map("customers")
+}
+
+model Order {
+  id        String   @id @default(cuid())
+  orderNumber String @unique
+  companyId String
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  
+  // Остальные поля остаются без изменений
+  // ... existing fields ...
+  
+  @@map("orders")
+}
+
+model Inventory {
+  id        String   @id @default(cuid())
+  productId String
+  warehouseId String
+  companyId String
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  
+  // Остальные поля остаются без изменений
+  // ... existing fields ...
+  
+  @@map("inventory")
+}
+
+// =====================================================
+// Вспомогательные модели
+// =====================================================
+
+model UserProfile {
+  id        String   @id @default(cuid())
+  userId    String   @unique
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  // Профиль пользователя
+  avatar    String?
+  bio       String?
+  position  String?
+  department String?
+  
+  // Настройки пользователя
+  preferences Json?
+  
+  // Системные поля
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  @@map("user_profiles")
+}
+
+model UserSetting {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  // Настройки пользователя
+  settingKey String
+  settingValue String?
+  settingType String @default("string")
+  
+  // Системные поля
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  @@unique([userId, settingKey])
+  @@map("user_settings")
+}
+
+model LoginHistory {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  // Информация о входе
+  loginAt   DateTime @default(now())
+  ipAddress String?
+  userAgent String?
+  success   Boolean  @default(true)
+  failureReason String?
+  
+  @@map("login_history")
+}
+
+// =====================================================
+// Существующие модели (оставляем как есть)
+// =====================================================
+
+// ... existing models with companyId added ...
+
+// =====================================================
+// Индексы и оптимизация
+// =====================================================
+
+// Основные индексы для компаний
+@@index([status])
+@@index([companyType])
+@@index([createdAt])
+
+// Индексы для связей
+@@index([companyId])
+@@index([userId])
+
+// Индексы для настроек
+@@index([settingKey])
+@@index([category])
+
+// Индексы для интеграций
+@@index([integrationType])
+@@index([status])
+
+// Индексы для подписок
+@@index([planName])
+@@index([isActive]) 
