@@ -33,9 +33,15 @@ export const useAuthStore = create<AuthStore>((set) => ({
 			// Валидация данных через Zod
 			const validatedData = LoginSchema.parse({ email, password });
 			
+			// Проверяем, что обязательные поля присутствуют
+			if (!validatedData.email || !validatedData.password) {
+				throw new Error('Email и пароль обязательны для входа');
+			}
+			
 			// API вызов для аутентификации
 			const response = await mobileApiService.login({
-				...validatedData,
+				email: validatedData.email,
+				password: validatedData.password,
 				companyId
 			});
 			
