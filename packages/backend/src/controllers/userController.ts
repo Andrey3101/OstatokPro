@@ -3,25 +3,24 @@ import { logger } from '../utils/logger';
 import { User } from '@ostatokpro/shared';
 
 // Расширяем тип пользователя для req.user
-interface AuthenticatedUser {
-  userId: string;
-  companyId: string;
-  email: string;
-  role: string;
-  firstName?: string;
-  lastName?: string;
-  status?: string;
-  authType?: string;
-  subscriptionPlan?: string;
-  createdAt?: string;
-  updatedAt?: string;
-  iat?: number | undefined;
-  exp?: number | undefined;
-}
 
 // Расширяем Request для включения типизированного пользователя
 interface AuthenticatedRequest extends Request {
-  user?: AuthenticatedUser;
+  user?: {
+    userId: string;
+    companyId: string;
+    email: string;
+    role: string;
+    firstName?: string;
+    lastName?: string;
+    status?: string;
+    authType?: string;
+    subscriptionPlan?: string;
+    createdAt?: string;
+    updatedAt?: string;
+    iat?: number;
+    exp?: number;
+  };
 }
 
 export const userController = {

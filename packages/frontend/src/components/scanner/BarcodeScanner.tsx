@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { labelService } from '../../services/labelService';
 
 interface ScanResult {
   code: string;
@@ -162,6 +163,44 @@ export const BarcodeScanner: React.FC = () => {
   // Очистка результатов
   const clearResults = () => {
     setScanResults([]);
+  };
+
+  const printLabel = async (barcode: string) => {
+    try {
+      // Получаем информацию о товаре по штрих-коду
+      const productResponse = await fetch(`/api/products/search?barcode=${barcode}`);
+      const productData = await productResponse.json();
+      
+      if (!productData.success || !productData.data) {
+        alert('Товар не найден');
+        return;
+      }
+
+      const product = productData.data;
+      
+      // Печатаем этикетку
+      const printResponse = await labelService.printLabel({
+        labelId: 'default',
+        templateId: 'default',
+        printerId: 'default',
+        quantity: 1,
+        data: {
+          productName: product.name,
+          barcode: product.barcode,
+          price: product.price,
+          sku: product.sku
+        }
+      });
+
+      if (printResponse.success) {
+        alert('Этикетка отправлена на печать!');
+      } else {
+        alert('Ошибка при печати этикетки');
+      }
+    } catch (error) {
+      console.error('Print label error:', error);
+      alert('Ошибка при печати этикетки');
+    }
   };
 
   return (
@@ -332,6 +371,13 @@ export const BarcodeScanner: React.FC = () => {
                           title="Найти товар"
                         >
                           🔍
+                        </button>
+                        <button
+                          onClick={() => printLabel(result.code)}
+                          className="text-purple-600 hover:text-purple-800 text-sm"
+                          title="Распечатать этикетку"
+                        >
+                          🖨️
                         </button>
                       </div>
                     </div>

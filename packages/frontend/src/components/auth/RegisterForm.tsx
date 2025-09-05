@@ -2,13 +2,17 @@ import React, { useState } from 'react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useNavigate } from 'react-router-dom';
 
+type OrganizationType = 'self_employed' | 'individual_entrepreneur' | 'llc';
+
 const RegisterForm: React.FC = () => {
   const [formData, setFormData] = useState({
     email: '',
     password: '',
     confirmPassword: '',
     firstName: '',
-    lastName: ''
+    lastName: '',
+    organizationType: 'self_employed' as OrganizationType,
+    companyName: ''
   });
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -16,7 +20,13 @@ const RegisterForm: React.FC = () => {
   const { register } = useAuth();
   const navigate = useNavigate();
 
-  const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const organizationTypes = [
+    { value: 'self_employed', label: 'Самозанятый' },
+    { value: 'individual_entrepreneur', label: 'Индивидуальный предприниматель (ИП)' },
+    { value: 'llc', label: 'Общество с ограниченной ответственностью (ООО)' }
+  ];
+
+  const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
     const { name, value } = e.target;
     setFormData(prev => ({
       ...prev,
@@ -34,6 +44,11 @@ const RegisterForm: React.FC = () => {
       setError('Пароль должен содержать минимум 6 символов');
       return false;
     }
+
+    if (formData.organizationType !== 'self_employed' && !formData.companyName.trim()) {
+      setError('Название компании обязательно для ИП и ООО');
+      return false;
+    }
     
     return true;
   };
@@ -49,8 +64,15 @@ const RegisterForm: React.FC = () => {
     setIsLoading(true);
 
     try {
-      await register(formData.email, formData.password, formData.firstName, formData.lastName);
-      navigate('/dashboard'); // Перенаправляем на главную страницу после регистрации
+      await register(
+        formData.email, 
+        formData.password, 
+        formData.firstName, 
+        formData.lastName,
+        formData.organizationType,
+        formData.companyName
+      );
+      navigate('/dashboard');
     } catch (error) {
       setError(error instanceof Error ? error.message : 'Произошла ошибка при регистрации');
     } finally {
@@ -66,7 +88,7 @@ const RegisterForm: React.FC = () => {
             Регистрация
           </h2>
           <p className="mt-2 text-center text-sm text-gray-600">
-            Создайте новый аккаунт
+            Создайте новый аккаунт и получите 14 дней бесплатно
           </p>
         </div>
         
@@ -129,6 +151,44 @@ const RegisterForm: React.FC = () => {
                 onChange={handleChange}
               />
             </div>
+
+            <div>
+              <label htmlFor="organizationType" className="block text-sm font-medium text-gray-700">
+                Тип организации
+              </label>
+              <select
+                id="organizationType"
+                name="organizationType"
+                required
+                className="mt-1 block w-full px-3 py-2 border border-gray-300 bg-white rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm"
+                value={formData.organizationType}
+                onChange={handleChange}
+              >
+                {organizationTypes.map(type => (
+                  <option key={type.value} value={type.value}>
+                    {type.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {formData.organizationType !== 'self_employed' && (
+              <div>
+                <label htmlFor="companyName" className="block text-sm font-medium text-gray-700">
+                  Название компании
+                </label>
+                <input
+                  id="companyName"
+                  name="companyName"
+                  type="text"
+                  required={true}
+                  className="mt-1 appearance-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-md focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm"
+                  placeholder="Название компании"
+                  value={formData.companyName}
+                  onChange={handleChange}
+                />
+              </div>
+            )}
             
             <div>
               <label htmlFor="password" className="block text-sm font-medium text-gray-700">
@@ -165,13 +225,31 @@ const RegisterForm: React.FC = () => {
             </div>
           </div>
 
+          <div className="bg-blue-50 border border-blue-200 rounded-md p-4">
+            <div className="flex">
+              <div className="flex-shrink-0">
+                <svg className="h-5 w-5 text-blue-400" viewBox="0 0 20 20" fill="currentColor">
+                  <path fillRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clipRule="evenodd" />
+                </svg>
+              </div>
+              <div className="ml-3">
+                <h3 className="text-sm font-medium text-blue-800">
+                  14 дней бесплатно
+                </h3>
+                <p className="text-sm text-blue-700">
+                  Получите доступ ко всем функциям системы на 14 дней без привязки карты
+                </p>
+              </div>
+            </div>
+          </div>
+
           <div>
             <button
               type="submit"
               disabled={isLoading}
               className="group relative w-full flex justify-center py-2 px-4 border border-transparent text-sm font-medium rounded-md text-white bg-indigo-600 hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              {isLoading ? 'Регистрация...' : 'Зарегистрироваться'}
+              {isLoading ? 'Регистрация...' : 'Начать бесплатно'}
             </button>
           </div>
 

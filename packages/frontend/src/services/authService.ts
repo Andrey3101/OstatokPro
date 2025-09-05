@@ -17,6 +17,8 @@ export interface RegisterRequest {
   password: string;
   firstName: string;
   lastName: string;
+  organizationType?: string;
+  companyName?: string;
 }
 
 export interface UpdateProfileRequest {
@@ -37,6 +39,7 @@ export interface SwitchCompanyRequest {
 // Response types using shared ApiResponse
 export type AuthResponse = ApiResponse<{
   user: User;
+  company: Company;
   accessToken: string;
   refreshToken: string;
 }>;
@@ -50,48 +53,43 @@ export type SwitchCompanyResponse = ApiResponse<{
 
 export const authService = {
   async login(data: LoginRequest): Promise<AuthResponse> {
-    const response = await apiClient.post("/auth/login", data);
-    return response.data;
+    return apiClient.post('/auth/login', data);
   },
 
   async register(data: RegisterRequest): Promise<AuthResponse> {
-    const response = await apiClient.post("/auth/register", data);
-    return response.data;
+    return apiClient.post('/auth/register', data);
   },
 
-  async logout(): Promise<ApiResponse<{ message: string }>> {
-    const response = await apiClient.post("/auth/logout");
-    return response.data;
+  async logout(): Promise<ApiResponse<void>> {
+    return apiClient.post('/auth/logout');
   },
 
   async getCurrentUser(): Promise<UserResponse> {
-    const response = await apiClient.get("/auth/me");
-    return response.data;
+    return apiClient.get('/auth/me');
   },
 
   async getCompany(): Promise<CompanyResponse> {
-    const response = await apiClient.get("/auth/company");
-    return response.data;
+    return apiClient.get('/auth/company');
   },
 
   async updateProfile(data: UpdateProfileRequest): Promise<UserResponse> {
-    const response = await apiClient.put("/auth/profile", data);
-    return response.data;
+    return apiClient.put('/auth/profile', data);
   },
 
-  async changePassword(data: ChangePasswordRequest): Promise<ApiResponse<{ message: string }>> {
-    const response = await apiClient.put("/auth/password", data);
-    return response.data;
+  async changePassword(data: ChangePasswordRequest): Promise<ApiResponse<void>> {
+    return apiClient.put('/auth/password', data);
   },
 
   async switchCompany(data: SwitchCompanyRequest): Promise<SwitchCompanyResponse> {
-    const response = await apiClient.post("/auth/switch-company", data);
-    return response.data;
+    return apiClient.post('/auth/switch-company', data);
   },
 
-  async refreshToken(): Promise<ApiResponse<{ accessToken: string }>> {
-    const response = await apiClient.post("/auth/refresh");
-    return response.data;
+  async refreshToken(): Promise<ApiResponse<AuthTokens>> {
+    const refreshToken = localStorage.getItem('refreshToken');
+    if (!refreshToken) {
+      throw new Error('No refresh token available');
+    }
+    return apiClient.post('/auth/refresh', { refreshToken });
   },
 
   async forgotPassword(email: string): Promise<ApiResponse<{ message: string }>> {

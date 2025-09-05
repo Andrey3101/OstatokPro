@@ -15,6 +15,7 @@ import ScanPage from "./pages/ScanPage";
 import MarketplacePage from "./pages/MarketplacePage";
 import LoginPage from "./pages/LoginPage";
 import RegisterPage from "./pages/RegisterPage";
+import UpgradePage from "./pages/UpgradePage";
 import NotFoundPage from "./pages/NotFoundPage";
 import ProtectedRoute from "./components/auth/ProtectedRoute";
 import { AuthProvider } from "./contexts/AuthContext";
@@ -73,6 +74,14 @@ function App() {
                     element={
                       <ProtectedRoute>
                         <DashboardPage />
+                      </ProtectedRoute>
+                    } 
+                  />
+                  <Route 
+                    path="/upgrade" 
+                    element={
+                      <ProtectedRoute>
+                        <UpgradePage />
                       </ProtectedRoute>
                     } 
                   />

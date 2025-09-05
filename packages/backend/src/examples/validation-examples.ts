@@ -12,15 +12,15 @@ import {
 
 // Расширяем Request для включения validatedData
 interface ValidatedRequest extends Request {
-  validatedData?: any;
   user?: {
     userId: string;
     companyId: string;
     email: string;
     role: string;
-    iat?: number | undefined;
-    exp?: number | undefined;
+    iat?: number;
+    exp?: number;
   };
+  validatedData?: any;
 }
 
 const router = Router();

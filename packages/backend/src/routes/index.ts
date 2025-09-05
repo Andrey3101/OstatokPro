@@ -18,6 +18,10 @@ import telegramRoutes from './telegram';
 import systemRoutes from './system';
 import telegramNotificationRoutes from './telegramNotifications';
 import notificationRoutes from './notification';
+import subscriptionRoutes from './subscription';
+// Добавляем новые маршруты
+import employeeRoutes from './employee';
+import webhookRoutes from './webhook';
 
 const router = express.Router();
 
@@ -44,9 +48,13 @@ router.use('/labels', labelRoutes);
 router.use('/scan', scanRoutes);
 router.use('/marketplace', marketplaceRoutes);
 router.use('/notifications', notificationRoutes);
+router.use('/subscription', subscriptionRoutes);
 router.use('/telegram', telegramRoutes);
 router.use('/system', systemRoutes);
 router.use('/telegram-notifications', telegramNotificationRoutes);
+// Добавляем новые маршруты
+router.use('/employees', employeeRoutes);
+router.use('/webhooks', webhookRoutes);
 
 // Cache management endpoints
 router.post('/cache/clear', async (_req, res) => {

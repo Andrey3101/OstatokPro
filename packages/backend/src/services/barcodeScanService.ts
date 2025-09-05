@@ -58,6 +58,8 @@ export class BarcodeScanService {
       // Обновление остатков (если это приемка)
       if (session?.type === 'RECEIVING') {
         await this.updateInventoryOnReceiving(product.id, quantity);
+        // Синхронизируем с маркетплейсами
+        await this.syncWithMarketplaces(product.id);
       }
       
       return {
@@ -236,6 +238,163 @@ export class BarcodeScanService {
     } catch (error) {
       logger.error('Error exporting scan data:', error);
       throw new Error('Ошибка экспорта данных сканирования');
+    }
+  }
+
+  // Синхронизация с маркетплейсами
+  private static async syncWithMarketplaces(productId: string): Promise<void> {
+    try {
+      // Получаем информацию о товаре и его интеграциях
+      const product = await prisma.product.findUnique({
+        where: { id: productId },
+        include: {
+          user: {
+            include: {
+              marketplaceIntegrations: {
+                where: { status: 'ACTIVE' }
+              }
+            }
+          }
+        }
+      });
+
+      if (!product || !product.user?.marketplaceIntegrations) {
+        return;
+      }
+
+      // Получаем новые остатки
+      const inventory = await prisma.inventory.findUnique({
+        where: { productId }
+      });
+
+      if (!inventory) {
+        return;
+      }
+
+      // Синхронизируем с каждым активным маркетплейсом
+      for (const integration of product.user.marketplaceIntegrations) {
+        try {
+          await this.updateMarketplaceStock(
+            integration.type,
+            integration.apiKey,
+            integration.apiSecret,
+            product.sku || product.barcode,
+            inventory.quantity
+          );
+
+          logger.info(`Stock synced with ${integration.type}`, {
+            productId,
+            sku: product.sku,
+            newQuantity: inventory.quantity
+          });
+        } catch (error) {
+          logger.error(`Failed to sync with ${integration.type}:`, error);
+        }
+      }
+    } catch (error) {
+      logger.error('Error syncing with marketplaces:', error);
+    }
+  }
+
+  // Обновление остатков на конкретном маркетплейсе
+  private static async updateMarketplaceStock(
+    marketplaceType: string,
+    apiKey: string,
+    apiSecret: string,
+    sku: string,
+    quantity: number
+  ): Promise<void> {
+    switch (marketplaceType) {
+      case 'OZON':
+        await this.updateOzonStock(apiKey, apiSecret, sku, quantity);
+        break;
+      case 'WILDBERRIES':
+        await this.updateWildberriesStock(apiKey, apiSecret, sku, quantity);
+        break;
+      case 'YANDEX_MARKET':
+        await this.updateYandexMarketStock(apiKey, apiSecret, sku, quantity);
+        break;
+    }
+  }
+
+  // Обновление остатков на Ozon
+  private static async updateOzonStock(
+    apiKey: string,
+    apiSecret: string,
+    sku: string,
+    quantity: number
+  ): Promise<void> {
+    const response = await fetch('https://api-seller.ozon.ru/v1/product/import/stocks', {
+      method: 'POST',
+      headers: {
+        'Client-Id': apiKey,
+        'Api-Key': apiSecret,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        stocks: [{
+          offer_id: sku,
+          stock: quantity
+        }]
+      })
+    });
+
+    if (!response.ok) {
+      throw new Error(`Ozon API error: ${response.statusText}`);
+    }
+  }
+
+  // Обновление остатков на Wildberries
+  private static async updateWildberriesStock(
+    apiKey: string,
+    _apiSecret: string,
+    sku: string,
+    quantity: number
+  ): Promise<void> {
+    const response = await fetch('https://suppliers-api.wildberries.ru/api/v2/stocks', {
+      method: 'PUT',
+      headers: {
+        'Authorization': apiKey,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify([{
+        barcode: sku,
+        stock: quantity
+      }])
+    });
+
+    if (!response.ok) {
+      throw new Error(`Wildberries API error: ${response.statusText}`);
+    }
+  }
+
+  // Обновление остатков на Яндекс.Маркет
+  private static async updateYandexMarketStock(
+    apiKey: string,
+    _apiSecret: string,
+    sku: string,
+    quantity: number
+  ): Promise<void> {
+    const response = await fetch(`https://api.partner.market.yandex.ru/v2/stocks.json`, {
+      method: 'PUT',
+      headers: {
+        'Authorization': `OAuth oauth_token="${apiKey}"`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        skus: [{
+          sku: sku,
+          warehouseId: 1, // ID склада
+          items: [{
+            type: 'FIT',
+            count: quantity
+          }]
+        }]
+      })
+    });
+
+    if (!response.ok) {
+      throw new Error(`Yandex Market API error: ${response.statusText}`);
     }
   }
 } 

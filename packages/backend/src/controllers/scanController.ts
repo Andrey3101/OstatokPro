@@ -1,19 +1,67 @@
 import { Request, Response } from 'express';
 import { PrismaClient } from '@prisma/client';
 import { logger } from '../utils/logger';
+import { BarcodeScanService } from '../services/barcodeScanService';
+// import { ScanSession, Scanner } from '@prisma/client';
+
+//type ScanSessionType = Awaited<ReturnType<PrismaClient['scanSession']['findMany']>>[0];
+//type ScannerType = Awaited<ReturnType<PrismaClient['scanner']['findMany']>>[0];
 
 const prisma = new PrismaClient();
 
 export const scanController = {
   // Создать новую сессию сканирования
-  async createScanSession(_req: Request, res: Response) {
+  async createScanSession(req: Request, res: Response) {
     try {
-      // TODO: Implement create scan session
+      if (!req.user) {
+        return res.status(401).json({
+          success: false,
+          error: { message: 'User not authenticated' }
+        });
+      }
+
+      const { name, description, warehouseId, type = 'INVENTORY' } = req.body;
+
+      if (!name) {
+        return res.status(400).json({
+          success: false,
+          error: { message: 'Session name is required' }
+        });
+      }
+
+      const session = await prisma.scanSession.create({
+        data: {
+          companyId: req.user.companyId,
+          userId: req.user.userId,
+          warehouseId,
+          type,
+          status: 'ACTIVE',
+          notes: description,
+          scannedItems: [],
+          startedAt: new Date()
+        }
+      });
+
+      logger.info(`Scan session created: ${session.id}`, {
+        userId: req.user.userId,
+        sessionId: session.id,
+        type
+      });
+
       return res.status(201).json({
         success: true,
-        data: { session: {} }
+        data: {
+          id: session.id,
+          name: session.notes || name,
+          type: session.type,
+          status: session.status,
+          startTime: session.startedAt,
+          totalScans: 0,
+          createdAt: session.createdAt
+        }
       });
     } catch (error) {
+      logger.error('Create scan session error:', error);
       return res.status(500).json({
         success: false,
         error: { message: 'Internal server error' }
@@ -22,14 +70,42 @@ export const scanController = {
   },
 
   // Получить активные сессии сканирования
-  async getActiveScanSessions(_req: Request, res: Response) {
+  async getScanSessions(req: Request, res: Response) {
     try {
-      // TODO: Implement get active scan sessions
+      if (!req.user) {
+        return res.status(401).json({
+          success: false,
+          error: { message: 'User not authenticated' }
+        });
+      }
+
+      const sessions = await prisma.scanSession.findMany({
+        where: {
+          companyId: req.user.companyId,
+          userId: req.user.userId
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 50
+      });
+
+      const formattedSessions = sessions.map((session: any) => ({
+        id: session.id,
+        name: session.notes || 'Сессия сканирования',
+        description: session.notes,
+        type: session.type,
+        status: session.status,
+        startTime: session.startedAt,
+        endTime: session.completedAt,
+        totalScans: (session.scannedItems as any[]).length,
+        createdAt: session.createdAt
+      }));
+
       return res.status(200).json({
         success: true,
-        data: { sessions: [] }
+        data: formattedSessions
       });
     } catch (error) {
+      logger.error('Get scan sessions error:', error);
       return res.status(500).json({
         success: false,
         error: { message: 'Internal server error' }
@@ -38,14 +114,57 @@ export const scanController = {
   },
 
   // Завершить сессию сканирования
-  async completeScanSession(_req: Request, res: Response) {
+  async completeScanSession(req: Request, res: Response) {
     try {
-      // TODO: Implement complete scan session
+      if (!req.user) {
+        return res.status(401).json({
+          success: false,
+          error: { message: 'User not authenticated' }
+        });
+      }
+
+      const { id } = req.params;
+
+      const session = await prisma.scanSession.findFirst({
+        where: {
+          id,
+          userId: req.user.userId,
+          status: 'ACTIVE'
+        }
+      });
+
+      if (!session) {
+        return res.status(404).json({
+          success: false,
+          error: { message: 'Active scan session not found' }
+        });
+      }
+
+      const updatedSession = await prisma.scanSession.update({
+        where: { id },
+        data: {
+          status: 'COMPLETED',
+          completedAt: new Date()
+        }
+      });
+
+      logger.info(`Scan session completed: ${id}`, {
+        userId: req.user.userId,
+        sessionId: id,
+        totalScans: (updatedSession.scannedItems as any[]).length
+      });
+
       return res.status(200).json({
         success: true,
-        data: { session: {} }
+        data: {
+          id: updatedSession.id,
+          status: updatedSession.status,
+          completedAt: updatedSession.completedAt,
+          totalScans: (updatedSession.scannedItems as any[]).length
+        }
       });
     } catch (error) {
+      logger.error('Complete scan session error:', error);
       return res.status(500).json({
         success: false,
         error: { message: 'Internal server error' }
@@ -54,14 +173,118 @@ export const scanController = {
   },
 
   // Добавить операцию сканирования
-  async addScanOperation(_req: Request, res: Response) {
+  async addScanOperation(req: Request, res: Response) {
     try {
-      // TODO: Implement add scan operation
+      if (!req.user) {
+        return res.status(401).json({
+          success: false,
+          error: { message: 'User not authenticated' }
+        });
+      }
+
+      const { sessionId, barcode, quantity = 1, location } = req.body;
+
+      if (!sessionId || !barcode) {
+        return res.status(400).json({
+          success: false,
+          error: { message: 'Session ID and barcode are required' }
+        });
+      }
+
+      // Обрабатываем штрих-код
+      const result = await BarcodeScanService.processScannedBarcode(
+        barcode,
+        sessionId,
+        req.user.userId,
+        location,
+        quantity
+      );
+
+      if (!result.success) {
+        return res.status(400).json({
+          success: false,
+          error: { message: result.message }
+        });
+      }
+
+      // Создаем запись результата сканирования
+      // Проверяем существование сессии
+      const scanResult = await prisma.scanSession.findUnique({
+        where: { id: sessionId }
+      });
+
+      if (!scanResult) {
+        return res.status(404).json({
+          success: false,
+          error: { message: 'Scan session not found' }
+        });
+      }
+
       return res.status(201).json({
         success: true,
-        data: { operation: {} }
+        data: {
+          id: `scan_${Date.now()}`,
+          scanData: barcode,
+          scanType: 'barcode',
+          productId: result.product?.id,
+          productName: result.product?.name,
+          quantity,
+          sessionId,
+          createdAt: new Date().toISOString()
+        }
       });
     } catch (error) {
+      logger.error('Add scan operation error:', error);
+      return res.status(500).json({
+        success: false,
+        error: { message: 'Internal server error' }
+      });
+    }
+  },
+
+  // Получить результаты сканирования
+  async getScanResults(req: Request, res: Response) {
+    try {
+      if (!req.user) {
+        return res.status(401).json({
+          success: false,
+          error: { message: 'User not authenticated' }
+        });
+      }
+
+      const sessions = await prisma.scanSession.findMany({
+        where: {
+          companyId: req.user.companyId,
+          userId: req.user.userId
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 100
+      });
+
+      const results: any[] = [];
+      
+      sessions.forEach((session: any) => {
+        const items = session.scannedItems as any[];
+        items.forEach((item, index) => {
+          results.push({
+            id: `${session.id}_${index}`,
+            scanData: item.barcode,
+            scanType: 'barcode',
+            productId: item.productId,
+            productName: item.productName || 'Неизвестный товар',
+            quantity: item.quantity || 1,
+            sessionId: session.id,
+            createdAt: item.scannedAt || session.createdAt
+          });
+        });
+      });
+
+      return res.status(200).json({
+        success: true,
+        data: results
+      });
+    } catch (error) {
+      logger.error('Get scan results error:', error);
       return res.status(500).json({
         success: false,
         error: { message: 'Internal server error' }
@@ -70,14 +293,105 @@ export const scanController = {
   },
 
   // Получить операции сканирования для сессии
-  async getScanSessionOperations(_req: Request, res: Response) {
+  async getScanSessionOperations(req: Request, res: Response) {
     try {
-      // TODO: Implement get scan session operations
+      if (!req.user) {
+        return res.status(401).json({
+          success: false,
+          error: { message: 'User not authenticated' }
+        });
+      }
+
+      const { id } = req.params;
+
+      const session = await prisma.scanSession.findFirst({
+        where: {
+          id,
+          userId: req.user.userId
+        }
+      });
+
+      if (!session) {
+        return res.status(404).json({
+          success: false,
+          error: { message: 'Scan session not found' }
+        });
+      }
+
+      const operations = session.scannedItems as any[];
+
       return res.status(200).json({
         success: true,
-        data: { operations: [] }
+        data: { operations }
       });
     } catch (error) {
+      logger.error('Get scan session operations error:', error);
+      return res.status(500).json({
+        success: false,
+        error: { message: 'Internal server error' }
+      });
+    }
+  },
+
+  // Получить дашборд статистики сканирования
+  async getScanDashboard(req: Request, res: Response) {
+    try {
+      if (!req.user) {
+        return res.status(401).json({
+          success: false,
+          error: { message: 'User not authenticated' }
+        });
+      }
+
+      // Получаем статистику сессий
+      const totalSessions = await prisma.scanSession.count({
+        where: {
+          companyId: req.user.companyId,
+          userId: req.user.userId
+        }
+      });
+
+      const activeSessions = await prisma.scanSession.count({
+        where: {
+          companyId: req.user.companyId,
+          userId: req.user.userId,
+          status: 'ACTIVE'
+        }
+      });
+
+      // Получаем общее количество сканов
+      const sessions = await prisma.scanSession.findMany({
+        where: {
+          companyId: req.user.companyId,
+          userId: req.user.userId
+        },
+        select: { scannedItems: true }
+      });
+
+      const totalScans = sessions.reduce((total: number, session: any) => {
+        return total + (session.scannedItems as any[]).length;
+      }, 0);
+
+      // Получаем количество сканеров
+      const totalScanners = await prisma.scanner.count({
+        where: { userId: req.user.userId }
+      });
+
+      return res.status(200).json({
+        success: true,
+        data: {
+          totalSessions,
+          activeSessions,
+          completedSessions: totalSessions - activeSessions,
+          totalScans,
+          successfulScans: totalScans, // Пока считаем все успешными
+          errorScans: 0,
+          totalScanners,
+          activeScanners: totalScanners
+        }
+      });
+    } catch (error) {
+      logger.error('Get scan dashboard error:', error);
       return res.status(500).json({
         success: false,
         error: { message: 'Internal server error' }
@@ -86,14 +400,23 @@ export const scanController = {
   },
 
   // Получить статистику по сканированию
-  async getScanStats(_req: Request, res: Response) {
+  async getScanStats(req: Request, res: Response) {
     try {
-      // TODO: Implement get scan stats
+      if (!req.user) {
+        return res.status(401).json({
+          success: false,
+          error: { message: 'User not authenticated' }
+        });
+      }
+
+      const stats = await BarcodeScanService.getScanStatistics(req.user.userId);
+
       return res.status(200).json({
         success: true,
-        data: { stats: {} }
+        data: { stats }
       });
     } catch (error) {
+      logger.error('Get scan stats error:', error);
       return res.status(500).json({
         success: false,
         error: { message: 'Internal server error' }
@@ -101,121 +424,211 @@ export const scanController = {
     }
   },
 
-  // Вспомогательный метод для обновления остатков
-  async updateInventoryFromScanOperation(operation: any) {
+  // Удалить результат сканирования
+  async deleteScanResult(req: Request, res: Response) {
     try {
-      const { type, productId, quantity, fromLocation, toLocation, session } = operation;
-
-      switch (type) {
-        case 'RECEIVE':
-          // Приёмка - увеличиваем остаток
-          await prisma.inventory.upsert({
-            where: {
-              productId_warehouseId: {
-                productId,
-                warehouseId: session.warehouseId || null
-              }
-            },
-            update: {
-              quantity: { increment: quantity },
-              availableQuantity: { increment: quantity },
-              lastUpdated: new Date()
-            },
-            create: {
-              productId,
-              warehouseId: session.warehouseId || null,
-              locationId: toLocation || null,
-              quantity,
-              availableQuantity: quantity,
-              userId: operation.userId
-            }
-          });
-          break;
-
-        case 'SHIP':
-          // Отгрузка - уменьшаем остаток
-          await prisma.inventory.updateMany({
-            where: {
-              productId,
-              warehouseId: session.warehouseId || null
-            },
-            data: {
-              quantity: { decrement: quantity },
-              availableQuantity: { decrement: quantity },
-              lastUpdated: new Date()
-            }
-          });
-          break;
-
-        case 'MOVE':
-          // Перемещение - обновляем локации
-          if (fromLocation && toLocation) {
-            await prisma.inventory.updateMany({
-              where: {
-                productId,
-                warehouseId: session.warehouseId || null,
-                locationId: fromLocation
-              },
-              data: {
-                quantity: { decrement: quantity },
-                availableQuantity: { decrement: quantity },
-                lastUpdated: new Date()
-              }
-            });
-
-            await prisma.inventory.upsert({
-              where: {
-                productId_warehouseId: {
-                  productId,
-                  warehouseId: session.warehouseId || null
-                }
-              },
-              update: {
-                quantity: { increment: quantity },
-                availableQuantity: { increment: quantity },
-                locationId: toLocation,
-                lastUpdated: new Date()
-              },
-              create: {
-                productId,
-                warehouseId: session.warehouseId || null,
-                locationId: toLocation,
-                quantity,
-                availableQuantity: quantity,
-                userId: operation.userId
-              }
-            });
-          }
-          break;
-
-        case 'INVENTORY':
-          // Инвентаризация - устанавливаем точное количество
-          await prisma.inventory.upsert({
-            where: {
-              productId_warehouseId: {
-                productId,
-                warehouseId: session.warehouseId || null
-              }
-            },
-            update: {
-              quantity,
-              availableQuantity: quantity,
-              lastUpdated: new Date()
-            },
-            create: {
-              productId,
-              warehouseId: session.warehouseId || null,
-              locationId: toLocation || null,
-              quantity,
-              availableQuantity: quantity,
-              userId: operation.userId
-            }
-          });
-          break;
+      if (!req.user) {
+        return res.status(401).json({
+          success: false,
+          error: { message: 'User not authenticated' }
+        });
       }
+
+      const { id } = req.params;
+      
+      if (!id) {
+        return res.status(400).json({
+          success: false,
+          error: { message: 'Scan result ID is required' }
+        });
+      }
+      
+      // Парсим ID результата (формат: sessionId_index)
+      const [sessionId, indexStr] = id.split('_');
+      const index = parseInt(indexStr || '0');
+      
+      if (!sessionId || isNaN(index)) {
+        return res.status(400).json({
+          success: false,
+          error: { message: 'Invalid scan result ID format' }
+        });
+      }
+
+      // Находим сессию
+      const session = await prisma.scanSession.findFirst({
+        where: {
+          id: sessionId,
+          userId: req.user.userId
+        }
+      });
+
+      if (!session) {
+        return res.status(404).json({
+          success: false,
+          error: { message: 'Scan session not found' }
+        });
+      }
+
+      // Получаем отсканированные элементы
+      const scannedItems = session.scannedItems as any[];
+      
+      if (index < 0 || index >= scannedItems.length) {
+        return res.status(404).json({
+          success: false,
+          error: { message: 'Scan result not found' }
+        });
+      }
+
+      // Удаляем элемент из массива
+      scannedItems.splice(index, 1);
+
+      // Обновляем сессию
+      await prisma.scanSession.update({
+        where: { id: sessionId },
+        data: { scannedItems }
+      });
+
+      logger.info(`Scan result deleted: ${id}`, {
+        userId: req.user.userId,
+        sessionId,
+        index
+      });
+
+      return res.status(200).json({
+        success: true,
+        data: { message: 'Scan result deleted successfully' }
+      });
     } catch (error) {
-      logger.error('Error updating inventory from scan operation:', error);
-      throw error;
+      logger.error('Delete scan result error:', error);
+      return res.status(500).json({
+        success: false,
+        error: { message: 'Internal server error' }
+      });
+    }
+  },
+
+  // Удалить сессию сканирования
+  async deleteScanSession(req: Request, res: Response) {
+    try {
+      if (!req.user) {
+        return res.status(401).json({
+          success: false,
+          error: { message: 'User not authenticated' }
+        });
+      }
+
+      const { id } = req.params;
+
+      const session = await prisma.scanSession.findFirst({
+        where: {
+          id,
+          userId: req.user.userId
+        }
+      });
+
+      if (!session) {
+        return res.status(404).json({
+          success: false,
+          error: { message: 'Scan session not found' }
+        });
+      }
+
+      await prisma.scanSession.delete({
+        where: { id }
+      });
+
+      return res.status(200).json({
+        success: true,
+        data: { message: 'Scan session deleted' }
+      });
+    } catch (error) {
+      logger.error('Delete scan session error:', error);
+      return res.status(500).json({
+        success: false,
+        error: { message: 'Internal server error' }
+      });
+    }
+  },
+
+  // Получить список сканеров
+  async getScanners(req: Request, res: Response) {
+    try {
+      if (!req.user) {
+        return res.status(401).json({
+          success: false,
+          error: { message: 'User not authenticated' }
+        });
+      }
+
+      const scanners = await prisma.scanner.findMany({
+        where: { userId: req.user.userId },
+        orderBy: { createdAt: 'desc' }
+      });
+
+      const formattedScanners = scanners.map((scanner: any) => ({
+        id: scanner.id,
+        name: scanner.name,
+        type: scanner.type,
+        model: scanner.model,
+        isActive: scanner.isActive,
+        notes: 'Сканер штрих-кодов',
+        serialNumber: scanner.id.slice(-8),
+        lastCalibration: scanner.updatedAt
+      }));
+
+      return res.status(200).json({
+        success: true,
+        data: formattedScanners
+      });
+    } catch (error) {
+      logger.error('Get scanners error:', error);
+      return res.status(500).json({
+        success: false,
+        error: { message: 'Internal server error' }
+      });
+    }
+  },
+
+  // Удалить сканер
+  async deleteScanner(req: Request, res: Response) {
+    try {
+      if (!req.user) {
+        return res.status(401).json({
+          success: false,
+          error: { message: 'User not authenticated' }
+        });
+      }
+
+      const { id } = req.params;
+
+      const scanner = await prisma.scanner.findFirst({
+        where: {
+          id,
+          userId: req.user.userId
+        }
+      });
+
+      if (!scanner) {
+        return res.status(404).json({
+          success: false,
+          error: { message: 'Scanner not found' }
+        });
+      }
+
+      await prisma.scanner.delete({
+        where: { id }
+      });
+
+      return res.status(200).json({
+        success: true,
+        data: { message: 'Scanner deleted' }
+      });
+    } catch (error) {
+      logger.error('Delete scanner error:', error);
+      return res.status(500).json({
+        success: false,
+        error: { message: 'Internal server error' }
+      });
     }
   }
-}; 
+};

@@ -102,8 +102,8 @@ export const authMiddleware = {
           companyId: decoded.companyId,
           email: decoded.email,
           role: decoded.role,
-          iat: decoded.iat,
-          exp: decoded.exp
+          ...(decoded.iat && { iat: decoded.iat }),
+          ...(decoded.exp && { exp: decoded.exp })
         };
 
         logger.info('User authenticated', { 

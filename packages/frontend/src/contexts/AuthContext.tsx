@@ -7,7 +7,7 @@ interface AuthContextType {
   isAuthenticated: boolean;
   isLoading: boolean;
   login: (email: string, password: string) => Promise<void>;
-  register: (email: string, password: string, firstName: string, lastName: string) => Promise<void>;
+  register: (email: string, password: string, firstName: string, lastName: string, organizationType?: string, companyName?: string) => Promise<void>;
   logout: () => Promise<void>;
   updateProfile: (data: { firstName?: string; lastName?: string; email?: string }) => Promise<void>;
   changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
@@ -49,11 +49,11 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
               setCompany(companyResponse.data);
             }
           } catch (error) {
-            console.warn("Failed to load company data:", error);
+            console.error('Failed to load company data:', error);
           }
         }
       } catch (error) {
-        console.warn("Auth initialization failed:", error);
+        console.error('Auth initialization failed:', error);
       } finally {
         setIsLoading(false);
       }
@@ -62,95 +62,62 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
     initAuth();
   }, []);
 
-  useEffect(() => {
-    if (isAuthenticated) {
-      // Load company data when user is authenticated
-      const loadCompany = async () => {
-        try {
-          const response = await authService.getCompany();
-          if (response.success && response.data) {
-            setCompany(response.data);
-          }
-        } catch (error) {
-          console.warn("Failed to load company data:", error);
-        }
-      };
-      
-      loadCompany();
-    }
-  }, [isAuthenticated]);
-
   const login = async (email: string, password: string) => {
     try {
       setIsLoading(true);
-      const loginData: LoginRequest = { email, password };
-      const response = await authService.login(loginData);
+      const response = await authService.login({ email, password });
       
       if (response.success && response.data) {
-        const { user, accessToken, refreshToken } = response.data;
-        
-        setUser(user);
+        setUser(response.data.user);
+        setCompany(response.data.company);
         setIsAuthenticated(true);
         
-        // Store tokens in format expected by apiClient
-        localStorage.setItem("auth_tokens", JSON.stringify({
-          accessToken,
-          refreshToken
-        }));
-        
-        // Load company data
-        try {
-          const companyResponse = await authService.getCompany();
-          if (companyResponse.success && companyResponse.data) {
-            setCompany(companyResponse.data);
-          }
-        } catch (error) {
-          console.warn("Failed to load company data:", error);
-        }
+        // Store tokens
+        localStorage.setItem('accessToken', response.data.accessToken);
+        localStorage.setItem('refreshToken', response.data.refreshToken);
+      } else {
+        throw new Error(response.error?.message || 'Login failed');
       }
     } catch (error) {
-      console.error("Login failed:", error);
+      console.error('Login error:', error);
       throw error;
     } finally {
       setIsLoading(false);
     }
   };
 
-  const register = async (email: string, password: string, firstName: string, lastName: string) => {
+  const register = async (
+    email: string, 
+    password: string, 
+    firstName: string, 
+    lastName: string,
+    organizationType?: string,
+    companyName?: string
+  ) => {
     try {
       setIsLoading(true);
-      const registerData: RegisterRequest = { 
-        email, 
-        password, 
-        firstName, 
-        lastName
-      };
-      const response = await authService.register(registerData);
+      const response = await authService.register({
+        email,
+        password,
+        firstName,
+        lastName,
+        organizationType,
+        companyName
+      });
       
       if (response.success && response.data) {
-        const { user, accessToken, refreshToken } = response.data;
-        
-        setUser(user);
+        setUser(response.data.user);
+        setCompany(response.data.company);
         setIsAuthenticated(true);
         
-        // Store tokens in format expected by apiClient
-        localStorage.setItem("auth_tokens", JSON.stringify({
-          accessToken,
-          refreshToken
-        }));
-        
-        // Load company data
-        try {
-          const companyResponse = await authService.getCompany();
-          if (companyResponse.success && companyResponse.data) {
-            setCompany(companyResponse.data);
-          }
-        } catch (error) {
-          console.warn("Failed to load company data:", error);
-        }
+        // Store tokens
+        localStorage.setItem('accessToken', response.data.accessToken);
+        localStorage.setItem('refreshToken', response.data.refreshToken);
+      } else {
+        throw new Error(response.error?.message || 'Registration failed');
       }
     } catch (error) {
-      console.error("Registration failed:", error);
+      console.error('Registration error:', error);
       throw error;
     } finally {
       setIsLoading(false);
@@ -161,59 +128,53 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
     try {
       await authService.logout();
     } catch (error) {
-      console.warn("Logout request failed:", error);
+      console.error('Logout error:', error);
     } finally {
       setUser(null);
       setCompany(null);
       setIsAuthenticated(false);
-      localStorage.removeItem("auth_tokens");
+      localStorage.removeItem('accessToken');
+      localStorage.removeItem('refreshToken');
     }
   };
 
   const updateProfile = async (data: { firstName?: string; lastName?: string; email?: string }) => {
     try {
-      setIsLoading(true);
       const response = await authService.updateProfile(data);
-      
       if (response.success && response.data) {
         setUser(response.data);
+      } else {
+        throw new Error(response.error?.message || 'Profile update failed');
       }
     } catch (error) {
-      console.error("Profile update failed:", error);
+      console.error('Profile update error:', error);
       throw error;
-    } finally {
-      setIsLoading(false);
     }
   };
 
   const changePassword = async (currentPassword: string, newPassword: string) => {
     try {
-      setIsLoading(true);
-      await authService.changePassword({ currentPassword, newPassword });
+      const response = await authService.changePassword({ currentPassword, newPassword });
+      if (!response.success) {
+        throw new Error(response.error?.message || 'Password change failed');
+      }
     } catch (error) {
-      console.error("Password change failed:", error);
+      console.error('Password change error:', error);
       throw error;
-    } finally {
-      setIsLoading(false);
     }
   };
 
   const switchCompany = async (companyId: string) => {
     try {
-      setIsLoading(true);
-      const switchData: SwitchCompanyRequest = { companyId };
-      const response = await authService.switchCompany(switchData);
-      
+      const response = await authService.switchCompany({ companyId });
       if (response.success && response.data) {
-        const { user: newUser, company: newCompany } = response.data;
-        setUser(newUser);
-        setCompany(newCompany);
+        setCompany(response.data.company);
+      } else {
+        throw new Error(response.error?.message || 'Company switch failed');
       }
     } catch (error) {
-      console.error("Company switch failed:", error);
+      console.error('Company switch error:', error);
       throw error;
-    } finally {
-      setIsLoading(false);
     }
   };
 
@@ -227,7 +188,7 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
     logout,
     updateProfile,
     changePassword,
-    switchCompany,
+    switchCompany
   };
 
   return (
