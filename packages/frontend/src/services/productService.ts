@@ -55,23 +55,23 @@ export const productService = {
 
   // Удаление продукта
   async deleteProduct(id: string): Promise<void> {
-    await apiClient.delete(`/api/products/${id}`);
+    await apiClient.delete(`/products/${id}`);
   },
 
   // Обновление расчетов прибыльности
   async updateCalculations(productId: string): Promise<void> {
-    await apiClient.post(`/api/products/${productId}/calculations`);
+    await apiClient.post(`/products/${productId}/calculations`);
   },
 
   // Массовое обновление продуктов
   async bulkUpdateProducts(updates: Array<{ id: string; data: Partial<CreateProductRequest> }>): Promise<Product[]> {
-    const response = await apiClient.patch('/api/products/bulk', { updates });
+    const response = await apiClient.patch('/products/bulk', { updates });
     return response.data.products || response.data;
   },
 
   // Массовое удаление продуктов
   async bulkDeleteProducts(productIds: string[]): Promise<void> {
-    await apiClient.delete('/api/products/bulk', { data: { productIds } });
+    await apiClient.delete('/products/bulk', { data: { productIds } });
   },
 
   // Загрузка изображений
@@ -81,7 +81,7 @@ export const productService = {
       formData.append('images', file);
     });
 
-    const response = await apiClient.post(`/api/products/${productId}/images`, formData, {
+    const response = await apiClient.post(`/products/${productId}/images`, formData, {
       headers: {
         'Content-Type': 'multipart/form-data'
       }
@@ -92,7 +92,7 @@ export const productService = {
 
   // Удаление изображения
   async deleteImage(productId: string, imageId: string): Promise<void> {
-    await apiClient.delete(`/api/products/${productId}/images/${imageId}`);
+    await apiClient.delete(`/products/${productId}/images/${imageId}`);
   },
 
   // Экспорт продуктов
@@ -106,7 +106,7 @@ export const productService = {
     if (options.type) params.append('type', options.type);
     if (options.includeCalculations) params.append('includeCalculations', 'true');
 
-    const response = await apiClient.get(`/api/products/export?${params.toString()}`, {
+    const response = await apiClient.get(`/products/export?${params.toString()}`, {
       responseType: 'blob'
     });
 
@@ -118,7 +118,7 @@ export const productService = {
     const formData = new FormData();
     formData.append('file', file);
 
-    const response = await apiClient.post('/api/products/import', formData, {
+    const response = await apiClient.post('/products/import', formData, {
       headers: {
         'Content-Type': 'multipart/form-data'
       }
@@ -129,31 +129,37 @@ export const productService = {
 
   // Получение статистики
   async getStats(): Promise<any> {
-    const response = await apiClient.get('/api/products/stats/overview');
+    const response = await apiClient.get('/products/stats/overview');
     return response.data;
   },
 
   // Получение товаров с низким остатком
   async getLowStockProducts(threshold: number = 10): Promise<Product[]> {
-    const response = await apiClient.get(`/api/products/low-stock?threshold=${threshold}`);
+    const response = await apiClient.get(`/products/low-stock?threshold=${threshold}`);
     return response.data.products || response.data;
   },
 
   // Получение популярных товаров
   async getPopularProducts(limit: number = 10): Promise<Product[]> {
-    const response = await apiClient.get(`/api/products/popular?limit=${limit}`);
+    const response = await apiClient.get(`/products/popular?limit=${limit}`);
     return response.data.products || response.data;
   },
 
   // Получение категорий
   async getCategories(): Promise<string[]> {
-    const response = await apiClient.get('/api/products/categories');
+    const response = await apiClient.get('/products/categories');
     return response.data.categories || response.data;
   },
 
   // Получение брендов
   async getBrands(): Promise<string[]> {
-    const response = await apiClient.get('/api/products/brands');
+    const response = await apiClient.get('/products/brands');
     return response.data.brands || response.data;
+  },
+
+  // Поиск товара по штрих-коду
+  async searchProductByBarcode(barcode: string): Promise<ProductResponse> {
+    const response = await apiClient.get<ProductResponse>(`/products/search?barcode=${barcode}`);
+    return response.data;
   }
 }; 

@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { scanController } from '../controllers/scanController';
 import { authMiddleware } from '../middleware/authMiddleware';
-import { trialMiddleware } from '../middleware/trialMiddleware';
+import { trialMiddleware } from '../middleware/trialMiddleware.js';
 
 const router = Router();
 
@@ -23,6 +23,9 @@ router.delete('/sessions/:id', scanController.deleteScanSession);
 // Маршруты для операций сканирования
 router.post('/scan', scanController.addScanOperation);
 router.get('/sessions/:id/operations', scanController.getScanSessionOperations);
+
+// Печать этикетки после сканирования
+router.post('/print-label', scanController.printLabelAfterScan);
 
 // Маршруты для результатов сканирования
 router.get('/results', scanController.getScanResults);

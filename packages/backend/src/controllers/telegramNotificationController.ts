@@ -6,167 +6,81 @@ export class TelegramNotificationController {
   // Создание запроса на привязку Telegram
   static async createLinkRequest(req: Request, res: Response): Promise<Response> {
     try {
-      const { email } = req.body;
-      const userId = (req.user as any)?.id;
-
+      const userId = (req as any).user?.userId;
+      
       if (!userId) {
         return res.status(401).json({
           success: false,
-          error: {
-            message: 'Пользователь не аутентифицирован',
-            code: 'UNAUTHORIZED'
-          }
+          error: { message: 'User not authenticated' }
         });
       }
 
-      if (!email) {
-        return res.status(400).json({
-          success: false,
-          error: {
-            message: 'Email обязателен',
-            code: 'EMAIL_REQUIRED'
-          }
-        });
-      }
-
-      const request = {
-        userId,
-        email,
-        ipAddress: req.ip || '',
-        userAgent: req.get('User-Agent') || ''
-      };
-
-      const result = await TelegramNotificationService.createLinkRequest(request);
-
-      if (!result.success) {
-        return res.status(400).json({
-          success: false,
-          error: {
-            message: result.message || 'Ошибка при создании запроса',
-            code: 'CREATE_REQUEST_ERROR'
-          }
-        });
-      }
-
-      return res.json({
-        success: true,
-        data: {
-          linkToken: result.linkToken,
-          expiresAt: result.expiresAt,
-          instructions: `
-Для привязки Telegram аккаунта:
-
-1. Откройте Telegram
-2. Найдите бота @OstatokProBot
-3. Отправьте команду: /link ${result.linkToken}
-4. Подтвердите привязку
-
-Токен действителен 15 минут.
-          `.trim()
-        },
-        message: 'Запрос на привязку создан'
+      const result = await TelegramNotificationService.createLinkRequest(userId);
+      
+      return res.status(200).json({
+        success: result.success,
+        data: { message: result.message },
+        ...(result.linkToken && { linkToken: result.linkToken })
       });
-
     } catch (error) {
-      logger.error('Error in createLinkRequest:', error);
+      logger.error('Create link request error:', error);
       return res.status(500).json({
         success: false,
-        error: {
-          message: 'Внутренняя ошибка сервера',
-          code: 'INTERNAL_ERROR'
-        }
+        error: { message: 'Internal server error' }
       });
     }
   }
 
-  // Подтверждение привязки Telegram (вызывается из бота)
+  // Подтверждение привязки Telegram
   static async confirmLink(req: Request, res: Response): Promise<Response> {
     try {
-      const { linkToken, telegramId, telegramUsername } = req.body;
-
-      if (!linkToken || !telegramId) {
+      const { token, telegramId } = req.body;
+      
+      if (!token || !telegramId) {
         return res.status(400).json({
           success: false,
-          error: {
-            message: 'Токен и Telegram ID обязательны',
-            code: 'TOKEN_AND_ID_REQUIRED'
-          }
+          error: { message: 'Token and telegramId are required' }
         });
       }
 
-      const result = await TelegramNotificationService.confirmLink({
-        linkToken,
-        telegramId,
-        telegramUsername
+      const result = await TelegramNotificationService.confirmLink({ linkToken: token, telegramId });
+      
+      return res.status(200).json({
+        success: result.success,
+        data: { message: result.message }
       });
-
-      if (!result.success) {
-        return res.status(400).json({
-          success: false,
-          error: {
-            message: result.message || 'Ошибка при подтверждении',
-            code: 'CONFIRM_ERROR'
-          }
-        });
-      }
-
-      return res.json({
-        success: true,
-        message: result.message
-      });
-
     } catch (error) {
-      logger.error('Error in confirmLink:', error);
+      logger.error('Confirm link error:', error);
       return res.status(500).json({
         success: false,
-        error: {
-          message: 'Внутренняя ошибка сервера',
-          code: 'INTERNAL_ERROR'
-        }
+        error: { message: 'Internal server error' }
       });
     }
   }
 
-  // Отвязка Telegram аккаунта
+  // Отвязка Telegram
   static async unlinkTelegram(req: Request, res: Response): Promise<Response> {
     try {
-      const userId = (req.user as any)?.id;
+      const userId = (req as any).user?.userId;
 
       if (!userId) {
         return res.status(401).json({
           success: false,
-          error: {
-            message: 'Пользователь не аутентифицирован',
-            code: 'UNAUTHORIZED'
-          }
+          error: { message: 'User not authenticated' }
         });
       }
 
       const result = await TelegramNotificationService.unlinkTelegram(userId);
-
-      if (!result.success) {
-        return res.status(400).json({
-          success: false,
-          error: {
-            message: result.message || 'Ошибка при отвязке',
-            code: 'UNLINK_ERROR'
-          }
-        });
-      }
-
-      return res.json({
-        success: true,
-        message: result.message
+      
+      return res.status(200).json({
+        success: result.success,
+        data: { message: result.message }
       });
-
     } catch (error) {
-      logger.error('Error in unlinkTelegram:', error);
+      logger.error('Unlink telegram error:', error);
       return res.status(500).json({
         success: false,
-        error: {
-          message: 'Внутренняя ошибка сервера',
-          code: 'INTERNAL_ERROR'
-        }
+        error: { message: 'Internal server error' }
       });
     }
   }
@@ -174,163 +88,112 @@ export class TelegramNotificationController {
   // Включение/выключение уведомлений
   static async toggleNotifications(req: Request, res: Response): Promise<Response> {
     try {
+      const userId = (req as any).user?.userId;
       const { enabled } = req.body;
-      const userId = (req.user as any)?.id;
 
       if (!userId) {
         return res.status(401).json({
           success: false,
-          error: {
-            message: 'Пользователь не аутентифицирован',
-            code: 'UNAUTHORIZED'
-          }
+          error: { message: 'User not authenticated' }
         });
       }
 
       if (typeof enabled !== 'boolean') {
         return res.status(400).json({
           success: false,
-          error: {
-            message: 'Параметр enabled должен быть boolean',
-            code: 'INVALID_ENABLED_TYPE'
-          }
+          error: { message: 'Enabled field must be a boolean' }
         });
       }
 
       const result = await TelegramNotificationService.toggleNotifications(userId, enabled);
-
-      if (!result.success) {
-        return res.status(400).json({
-          success: false,
-          error: {
-            message: result.message || 'Ошибка при изменении настроек',
-            code: 'TOGGLE_ERROR'
-          }
-        });
-      }
-
-      return res.json({
-        success: true,
-        message: result.message,
-        data: { enabled }
+      
+      return res.status(200).json({
+        success: result.success,
+        data: { message: result.message }
       });
-
     } catch (error) {
-      logger.error('Error in toggleNotifications:', error);
+      logger.error('Toggle notifications error:', error);
       return res.status(500).json({
         success: false,
-        error: {
-          message: 'Внутренняя ошибка сервера',
-          code: 'INTERNAL_ERROR'
-        }
+        error: { message: 'Internal server error' }
       });
     }
   }
 
-  // Получение статуса привязки
-  static async getLinkStatus(req: Request, res: Response): Promise<Response> {
+  // Получение статуса Telegram
+  static async getTelegramStatus(req: Request, res: Response): Promise<Response> {
     try {
-      const userId = (req.user as any)?.id;
+      const userId = (req as any).user?.userId;
 
       if (!userId) {
         return res.status(401).json({
           success: false,
-          error: {
-            message: 'Пользователь не аутентифицирован',
-            code: 'UNAUTHORIZED'
-          }
+          error: { message: 'User not authenticated' }
         });
       }
 
       const result = await TelegramNotificationService.getLinkStatus(userId);
-
-      if (!result.success) {
-        return res.status(400).json({
-          success: false,
-          error: {
-            message: 'Ошибка при получении статуса',
-            code: 'GET_STATUS_ERROR'
-          }
-        });
-      }
-
-      return res.json({
-        success: true,
+      
+      return res.status(200).json({
+        success: result.success,
         data: {
           isLinked: result.isLinked,
           telegramId: result.telegramId,
           telegramUsername: result.telegramUsername,
-          notificationsEnabled: result.notificationsEnabled
+          notificationsEnabled: result.notificationsEnabled,
+          linkedAt: result.linkedAt
         }
       });
-
     } catch (error) {
-      logger.error('Error in getLinkStatus:', error);
+      logger.error('Get telegram status error:', error);
       return res.status(500).json({
         success: false,
-        error: {
-          message: 'Внутренняя ошибка сервера',
-          code: 'INTERNAL_ERROR'
-        }
+        error: { message: 'Internal server error' }
       });
     }
   }
 
-  // Получение истории уведомлений
-  static async getNotificationHistory(req: Request, res: Response): Promise<Response> {
+  // Получение истории привязок
+  static async getLinkHistory(req: Request, res: Response): Promise<Response> {
     try {
-      const userId = (req.user as any)?.id;
-      const { limit = 20 } = req.query;
+      const userId = (req as any).user?.userId;
 
       if (!userId) {
         return res.status(401).json({
           success: false,
-          error: {
-            message: 'Пользователь не аутентифицирован',
-            code: 'UNAUTHORIZED'
-          }
+          error: { message: 'User not authenticated' }
         });
       }
 
-      if (Number(limit) > 50) {
-        return res.status(400).json({
-          success: false,
-          error: {
-            message: 'Лимит не может превышать 50',
-            code: 'LIMIT_EXCEEDED'
-          }
-        });
-      }
-
-      // TODO: Implement getNotificationHistory method in TelegramNotificationService
-      const result = { success: true, notifications: [], total: 0 };
-
-      if (!result.success) {
-        return res.status(400).json({
-          success: false,
-          error: {
-            message: 'Ошибка при получении истории',
-            code: 'GET_HISTORY_ERROR'
-          }
-        });
-      }
-
-      return res.json({
-        success: true,
-        data: {
-          notifications: result.notifications,
-          total: result.total
-        }
+      const result = await TelegramNotificationService.getLinkHistory(userId);
+      
+      return res.status(200).json({
+        success: result.success,
+        data: result.history
       });
-
     } catch (error) {
-      logger.error('Error in getNotificationHistory:', error);
+      logger.error('Get link history error:', error);
       return res.status(500).json({
         success: false,
-        error: {
-          message: 'Внутренняя ошибка сервера',
-          code: 'INTERNAL_ERROR'
-        }
+        error: { message: 'Internal server error' }
+      });
+    }
+  }
+
+  // Очистка истекших токенов
+  static async cleanupExpiredTokens(_req: Request, res: Response): Promise<Response> {
+    try {
+      await TelegramNotificationService.cleanupExpiredTokens();
+      
+      return res.status(200).json({
+        success: true,
+        data: { message: 'Expired tokens cleaned up successfully' }
+      });
+    } catch (error) {
+      logger.error('Cleanup expired tokens error:', error);
+      return res.status(500).json({
+        success: false,
+        error: { message: 'Internal server error' }
       });
     }
   }
@@ -338,96 +201,32 @@ export class TelegramNotificationController {
   // Отправка тестового уведомления
   static async sendTestNotification(req: Request, res: Response): Promise<Response> {
     try {
-      const userId = (req.user as any)?.id;
+      const userId = (req as any).user?.userId;
 
       if (!userId) {
         return res.status(401).json({
           success: false,
-          error: {
-            message: 'Пользователь не аутентифицирован',
-            code: 'UNAUTHORIZED'
-          }
+          error: { message: 'User not authenticated' }
         });
       }
 
-      // TODO: Implement sendTestNotification method in TelegramNotificationService
-      const result = { success: true, messageId: 'test-msg-id', sentAt: new Date() };
-
-      if (!result.success) {
-        return res.status(400).json({
-          success: false,
-          error: {
-            message: 'Ошибка при отправке уведомления',
-            code: 'SEND_NOTIFICATION_ERROR'
-          }
-        });
-      }
-
-      return res.json({
-        success: true,
-        message: 'Тестовое уведомление отправлено',
-        data: {
-          messageId: result.messageId,
-          sentAt: result.sentAt
-        }
+      const result = await TelegramNotificationService.sendNotification({
+        userId,
+        _message: 'Тестовое уведомление от OstatokPro',
+        _type: 'test',
+        _data: { timestamp: new Date().toISOString() }
       });
-
+      
+      return res.status(200).json({
+        success: result.success,
+        data: { message: 'Test notification sent successfully' }
+      });
     } catch (error) {
-      logger.error('Error in sendTestNotification:', error);
+      logger.error('Send test notification error:', error);
       return res.status(500).json({
         success: false,
-        error: {
-          message: 'Внутренняя ошибка сервера',
-          code: 'INTERNAL_ERROR'
-        }
+        error: { message: 'Internal server error' }
       });
     }
   }
-
-  // Получение статистики уведомлений
-  static async getNotificationStats(req: Request, res: Response): Promise<Response> {
-    try {
-      const userId = (req.user as any)?.id;
-
-      if (!userId) {
-        return res.status(401).json({
-          success: false,
-          error: {
-            message: 'Пользователь не аутентифицирован',
-            code: 'UNAUTHORIZED'
-          }
-        });
-      }
-
-      // TODO: Implement getNotificationStats method in TelegramNotificationService
-      const result = { 
-        totalSent: 0, 
-        totalDelivered: 0, 
-        totalFailed: 0, 
-        deliveryRate: 0, 
-        lastSentAt: null 
-      };
-
-      return res.json({
-        success: true,
-        data: {
-          totalSent: result.totalSent,
-          totalDelivered: result.totalDelivered,
-          totalFailed: result.totalFailed,
-          deliveryRate: result.deliveryRate,
-          lastSentAt: result.lastSentAt
-        }
-      });
-
-    } catch (error) {
-      logger.error('Error in getNotificationStats:', error);
-      return res.status(500).json({
-        success: false,
-        error: {
-          message: 'Внутренняя ошибка сервера',
-          code: 'INTERNAL_ERROR'
-        }
-      });
-    }
-  }
-} 
+}

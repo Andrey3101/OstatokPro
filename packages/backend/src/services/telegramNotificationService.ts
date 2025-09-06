@@ -168,8 +168,6 @@ export class TelegramNotificationService {
           telegramId: telegramId,
           telegramUsername: telegramUsername,
           action: 'link',
-          ipAddress: null, // Можно добавить из контекста
-          userAgent: null  // Можно добавить из контекста
         }
       });
 
@@ -231,8 +229,6 @@ export class TelegramNotificationService {
           telegramId: telegramId,
           telegramUsername: telegramUsername,
           action: 'unlink',
-          ipAddress: null,
-          userAgent: null
         }
       });
 
@@ -323,7 +319,6 @@ export class TelegramNotificationService {
         select: {
           telegramConnected: true,
           telegramId: true,
-          telegramUsername: true,
           telegramNotificationsEnabled: true,
           telegramLinkedAt: true
         }
@@ -340,10 +335,10 @@ export class TelegramNotificationService {
       return {
         success: true,
         isLinked: user.telegramConnected,
-        telegramId: user.telegramId,
-        telegramUsername: user.telegramUsername,
+        telegramId: user.telegramId || undefined,
+        telegramUsername: undefined, // telegramUsername временно отключен
         notificationsEnabled: user.telegramNotificationsEnabled,
-        linkedAt: user.telegramLinkedAt
+        linkedAt: user.telegramLinkedAt || undefined
       };
 
     } catch (error) {
@@ -375,14 +370,19 @@ export class TelegramNotificationService {
           id: true,
           action: true,
           telegramId: true,
-          telegramUsername: true,
           createdAt: true
         }
       });
 
       return {
         success: true,
-        history
+        history: history.map(h => ({
+          id: h.id,
+          action: h.action,
+          telegramId: h.telegramId,
+          telegramUsername: undefined, // telegramUsername временно отключен
+          createdAt: h.createdAt
+        }))
       };
 
     } catch (error) {

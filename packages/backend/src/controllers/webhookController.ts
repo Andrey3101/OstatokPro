@@ -5,7 +5,7 @@ import { logger } from '../utils/logger';
 const prisma = new PrismaClient();
 
 export const webhookController = {
-  // Обработка webhook от Ozon
+  // пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ webhook пїЅпїЅ Ozon
   ozonWebhook: async (req: Request, res: Response) => {
     try {
       logger.info('Ozon webhook received', { body: req.body });
@@ -36,7 +36,7 @@ export const webhookController = {
     }
   },
 
-  // Обработка webhook от Wildberries
+  // пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ webhook пїЅпїЅ Wildberries
   wildberriesWebhook: async (req: Request, res: Response) => {
     try {
       logger.info('Wildberries webhook received', { body: req.body });
@@ -67,7 +67,7 @@ export const webhookController = {
     }
   },
 
-  // Обработка webhook от Яндекс.Маркет
+  // пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ webhook пїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅ.пїЅпїЅпїЅпїЅпїЅпїЅ
   yandexMarketWebhook: async (req: Request, res: Response) => {
     try {
       logger.info('Yandex Market webhook received', { body: req.body });
@@ -99,12 +99,13 @@ export const webhookController = {
   }
 };
 
-// Обработчики для Ozon
+// пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅ Ozon
 async function handleOzonOrderCreated(data: any) {
   logger.info('Processing Ozon order created', { orderId: data.order_id });
   
   await prisma.order.create({
     data: {
+      userId: 'default-user-id', // Р’СЂРµРјРµРЅРЅРѕ РёСЃРїРѕР»СЊР·СѓРµРј РґРµС„РѕР»С‚РЅС‹Р№ ID
       externalId: data.order_id,
       marketplace: 'OZON',
       status: 'NEW',
@@ -153,12 +154,13 @@ async function handleOzonStockUpdated(data: any) {
   }
 }
 
-// Обработчики для Wildberries
+// пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅ Wildberries
 async function handleWildberriesOrderCreated(data: any) {
   logger.info('Processing Wildberries order created', { orderId: data.order_id });
   
   await prisma.order.create({
     data: {
+      userId: 'default-user-id', // Р’СЂРµРјРµРЅРЅРѕ РёСЃРїРѕР»СЊР·СѓРµРј РґРµС„РѕР»С‚РЅС‹Р№ ID
       externalId: data.order_id,
       marketplace: 'WILDBERRIES',
       status: 'NEW',
@@ -207,12 +209,13 @@ async function handleWildberriesStockUpdated(data: any) {
   }
 }
 
-// Обработчики для Яндекс.Маркет
+// пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅ.пїЅпїЅпїЅпїЅпїЅпїЅ
 async function handleYandexMarketOrderCreated(data: any) {
   logger.info('Processing Yandex Market order created', { orderId: data.order_id });
   
   await prisma.order.create({
     data: {
+      userId: 'default-user-id', // Р’СЂРµРјРµРЅРЅРѕ РёСЃРїРѕР»СЊР·СѓРµРј РґРµС„РѕР»С‚РЅС‹Р№ ID
       externalId: data.order_id,
       marketplace: 'YANDEX_MARKET',
       status: 'NEW',

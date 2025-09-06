@@ -79,19 +79,11 @@ export async function seedDatabase(): Promise<void> {
     const testUser = await prisma.user.create({
       data: {
         email: 'test@ostatokpro.com',
+        password: 'hashedpassword123',
         firstName: 'Test',
         lastName: 'User',
-        authType: 'EMAIL',
-        role: 'USER',
+        role: 'EMPLOYEE',
         status: 'ACTIVE',
-        isEmailVerified: true,
-        profile: {
-          create: {
-            language: 'ru',
-            timezone: 'Europe/Moscow',
-            currency: 'RUB'
-          }
-        }
       }
     });
     
@@ -104,8 +96,7 @@ export async function seedDatabase(): Promise<void> {
           sku: 'TEST001',
           name: 'Тестовый товар 1',
           description: 'Описание тестового товара 1',
-          category: 'Электроника',
-          brand: 'TestBrand'
+          userId: testUser.id
         }
       }),
       prisma.product.create({
@@ -113,8 +104,7 @@ export async function seedDatabase(): Promise<void> {
           sku: 'TEST002',
           name: 'Тестовый товар 2',
           description: 'Описание тестового товара 2',
-          category: 'Одежда',
-          brand: 'TestBrand'
+          userId: testUser.id
         }
       })
     ]);

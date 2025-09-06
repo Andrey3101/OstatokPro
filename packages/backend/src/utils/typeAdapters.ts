@@ -5,12 +5,13 @@ export interface PrismaUser {
   id: string;
   email: string;
   password: string;
-  firstName: string;
-  lastName: string;
-  role: string;
-  status: string;
-  subscription: string;
-  companyId: string;
+  name: string | null;
+  firstName?: string | null;
+  lastName?: string | null;
+  role?: string;
+  status?: string;
+  subscription?: string;
+  companyId?: string | null;
   createdAt: Date;
   updatedAt: Date;
   lastLoginAt?: Date;
@@ -21,12 +22,12 @@ export function adaptPrismaUserToShared(prismaUser: PrismaUser): SharedUser {
   return {
     id: prismaUser.id,
     email: prismaUser.email,
-    firstName: prismaUser.firstName,
-    lastName: prismaUser.lastName,
-    role: mapRoleToShared(prismaUser.role),
-    status: mapStatusToShared(prismaUser.status),
+    firstName: prismaUser.firstName || prismaUser.name || '',
+    lastName: prismaUser.lastName || '',
+    role: mapRoleToShared(prismaUser.role || 'USER'),
+    status: mapStatusToShared(prismaUser.status || 'ACTIVE'),
     authType: AuthType.EMAIL,
-    subscriptionPlan: mapSubscriptionToShared(prismaUser.subscription),
+    subscriptionPlan: mapSubscriptionToShared(prismaUser.subscription || 'FREE'),
     isEmailVerified: true, // По умолчанию считаем верифицированным
     isTelegramVerified: false, // По умолчанию не верифицирован через Telegram
     createdAt: prismaUser.createdAt,

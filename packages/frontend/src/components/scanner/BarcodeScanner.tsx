@@ -1,11 +1,18 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { labelService } from '../../services/labelService';
+import { scanService } from '../../services/scanService';
+import { productService } from '../../services/productService';
+import { toast } from 'react-hot-toast';
 
 interface ScanResult {
   code: string;
   format: string;
   timestamp: Date;
+  product?: any;
+  inventory?: any;
+  success?: boolean;
+  message?: string;
 }
 
 export const BarcodeScanner: React.FC = () => {
@@ -127,18 +134,54 @@ export const BarcodeScanner: React.FC = () => {
   };
 
   // Добавление результата сканирования
-  const addScanResult = (result: ScanResult) => {
-    setScanResults(prev => [result, ...prev.slice(0, 9)]); // Храним последние 10 результатов
-    
-    // В реальном приложении здесь был бы поиск товара по штрих-коду
-    console.log('Scanned barcode:', result);
-    
-    // Показываем уведомление
-    if ('Notification' in window && Notification.permission === 'granted') {
-      new Notification('Штрих-код отсканирован', {
-        body: `Код: ${result.code}`,
-        icon: '/icon-192x192.png'
-      });
+  const addScanResult = async (result: ScanResult) => {
+    try {
+      // Сканируем штрих-код через API
+      const scanResponse = await scanService.scanBarcode(result.code);
+      
+      if (scanResponse.success && scanResponse.data) {
+        const enhancedResult = {
+          ...result,
+          product: scanResponse.data.product,
+          inventory: scanResponse.data.inventory,
+          success: scanResponse.data.success,
+          message: scanResponse.data.message
+        };
+        
+        setScanResults(prev => [enhancedResult, ...prev.slice(0, 9)]); // Храним последние 10 результатов
+        
+        // Показываем уведомление об успехе
+        toast.success(scanResponse.data.message || 'Товар найден и обновлен');
+        
+        // Показываем системное уведомление
+        if ('Notification' in window && Notification.permission === 'granted') {
+          new Notification('Штрих-код отсканирован', {
+            body: `Товар: ${scanResponse.data.product?.name || result.code}`,
+            icon: '/icon-192x192.png'
+          });
+        }
+      } else {
+        // Товар не найден, но добавляем результат сканирования
+        const enhancedResult = {
+          ...result,
+          success: false,
+          message: scanResponse.data?.message || 'Товар не найден'
+        };
+        
+        setScanResults(prev => [enhancedResult, ...prev.slice(0, 9)]);
+        toast.error(enhancedResult.message);
+      }
+    } catch (error) {
+      console.error('Scan error:', error);
+      // Добавляем результат с ошибкой
+      const errorResult = {
+        ...result,
+        success: false,
+        message: 'Ошибка при сканировании'
+      };
+      
+      setScanResults(prev => [errorResult, ...prev.slice(0, 9)]);
+      toast.error('Ошибка при сканировании штрих-кода');
     }
   };
 
@@ -168,38 +211,30 @@ export const BarcodeScanner: React.FC = () => {
   const printLabel = async (barcode: string) => {
     try {
       // Получаем информацию о товаре по штрих-коду
-      const productResponse = await fetch(`/api/products/search?barcode=${barcode}`);
-      const productData = await productResponse.json();
+      const productResponse = await productService.searchProductByBarcode(barcode);
       
-      if (!productData.success || !productData.data) {
-        alert('Товар не найден');
+      if (!productResponse.success || !productResponse.data) {
+        toast.error('Товар не найден');
         return;
       }
 
-      const product = productData.data;
+      const product = productResponse.data;
       
-      // Печатаем этикетку
-      const printResponse = await labelService.printLabel({
-        labelId: 'default',
+      // Печатаем этикетку для товара
+      const printResponse = await labelService.printProductLabel({
+        productId: product.id,
         templateId: 'default',
-        printerId: 'default',
-        quantity: 1,
-        data: {
-          productName: product.name,
-          barcode: product.barcode,
-          price: product.price,
-          sku: product.sku
-        }
+        quantity: 1
       });
 
       if (printResponse.success) {
-        alert('Этикетка отправлена на печать!');
+        toast.success('Этикетка отправлена на печать!');
       } else {
-        alert('Ошибка при печати этикетки');
+        toast.error('Ошибка при печати этикетки');
       }
     } catch (error) {
       console.error('Print label error:', error);
-      alert('Ошибка при печати этикетки');
+      toast.error('Ошибка при печати этикетки');
     }
   };
 
@@ -347,7 +382,11 @@ export const BarcodeScanner: React.FC = () => {
                   {scanResults.map((result, index) => (
                     <div
                       key={index}
-                      className="flex items-center justify-between p-3 bg-gray-50 rounded-lg"
+                      className={`flex items-center justify-between p-3 rounded-lg ${
+                        result.success 
+                          ? 'bg-green-50 border border-green-200' 
+                          : 'bg-red-50 border border-red-200'
+                      }`}
                     >
                       <div className="flex-1">
                         <div className="font-mono text-sm text-gray-900">
@@ -356,6 +395,23 @@ export const BarcodeScanner: React.FC = () => {
                         <div className="text-xs text-gray-500">
                           {result.format} • {result.timestamp.toLocaleTimeString('ru-RU')}
                         </div>
+                        {result.product && (
+                          <div className="text-sm text-gray-700 mt-1">
+                            <strong>Товар:</strong> {result.product.name}
+                            {result.inventory && (
+                              <span className="ml-2">
+                                <strong>Остаток:</strong> {result.inventory.quantity}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                        {result.message && (
+                          <div className={`text-xs mt-1 ${
+                            result.success ? 'text-green-600' : 'text-red-600'
+                          }`}>
+                            {result.message}
+                          </div>
+                        )}
                       </div>
                       <div className="flex space-x-2">
                         <button
@@ -372,13 +428,15 @@ export const BarcodeScanner: React.FC = () => {
                         >
                           🔍
                         </button>
-                        <button
-                          onClick={() => printLabel(result.code)}
-                          className="text-purple-600 hover:text-purple-800 text-sm"
-                          title="Распечатать этикетку"
-                        >
-                          🖨️
-                        </button>
+                        {result.product && (
+                          <button
+                            onClick={() => printLabel(result.code)}
+                            className="text-purple-600 hover:text-purple-800 text-sm"
+                            title="Распечатать этикетку"
+                          >
+                            🖨️
+                          </button>
+                        )}
                       </div>
                     </div>
                   ))}
@@ -398,9 +456,21 @@ export const BarcodeScanner: React.FC = () => {
                 </div>
                 <div className="text-center">
                   <div className="text-2xl font-bold text-green-600">
+                    {scanResults.filter(r => r.success).length}
+                  </div>
+                  <div className="text-sm text-gray-600">Успешно найдено</div>
+                </div>
+                <div className="text-center">
+                  <div className="text-2xl font-bold text-blue-600">
                     {scanResults.filter(r => r.format === 'camera').length}
                   </div>
                   <div className="text-sm text-gray-600">Через камеру</div>
+                </div>
+                <div className="text-center">
+                  <div className="text-2xl font-bold text-purple-600">
+                    {scanResults.filter(r => r.format === 'manual').length}
+                  </div>
+                  <div className="text-sm text-gray-600">Ручной ввод</div>
                 </div>
               </div>
             </div>

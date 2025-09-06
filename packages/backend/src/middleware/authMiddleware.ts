@@ -99,7 +99,7 @@ export const authMiddleware = {
         // Добавляем информацию о пользователе в request
         req.user = {
           userId: decoded.userId,
-          companyId: decoded.companyId,
+          companyId: decoded.companyId || '',
           email: decoded.email,
           role: decoded.role,
           ...(decoded.iat && { iat: decoded.iat }),

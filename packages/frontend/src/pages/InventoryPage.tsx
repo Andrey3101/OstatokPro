@@ -3,11 +3,16 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "react-hot-toast";
 import { inventoryService } from "../services/inventoryService";
 import { InventoryItem } from "@ostatokpro/shared";
+import { StockTableCell } from "../components/common/StockIndicator";
+import { ExportModal, TemplateModal } from "../components/export/ExportModal";
+import { DocumentArrowDownIcon, DocumentTextIcon } from "@heroicons/react/24/outline";
 
 const InventoryPage: React.FC = () => {
   const queryClient = useQueryClient();
   const [selectedItem, setSelectedItem] = useState<InventoryItem | null>(null);
   const [reserveAmount, setReserveAmount] = useState(1);
+  const [isExportModalOpen, setIsExportModalOpen] = useState(false);
+  const [isTemplateModalOpen, setIsTemplateModalOpen] = useState(false);
 
   const { data: listResp, isLoading, error } = useQuery({
     queryKey: ["inventory"],
@@ -61,8 +66,28 @@ const InventoryPage: React.FC = () => {
   return (
     <div className="container mx-auto px-4 py-8">
       <div className="mb-8">
-        <h1 className="text-3xl font-bold text-gray-900 mb-2">Склад</h1>
-        <p className="text-gray-600">Управление складскими запасами</p>
+        <div className="flex justify-between items-center">
+          <div>
+            <h1 className="text-3xl font-bold text-gray-900 mb-2">Склад</h1>
+            <p className="text-gray-600">Управление складскими запасами</p>
+          </div>
+          <div className="flex gap-3">
+            <button
+              onClick={() => setIsTemplateModalOpen(true)}
+              className="inline-flex items-center px-4 py-2 border border-gray-300 rounded-md shadow-sm text-sm font-medium text-gray-700 bg-white hover:bg-gray-50"
+            >
+              <DocumentTextIcon className="h-5 w-5 mr-2" />
+              Шаблон закупки
+            </button>
+            <button
+              onClick={() => setIsExportModalOpen(true)}
+              className="inline-flex items-center px-4 py-2 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-blue-600 hover:bg-blue-700"
+            >
+              <DocumentArrowDownIcon className="h-5 w-5 mr-2" />
+              Экспорт
+            </button>
+          </div>
+        </div>
       </div>
 
       {stats && (
@@ -109,7 +134,12 @@ const InventoryPage: React.FC = () => {
                   <tr key={item.id} className="hover:bg-gray-50">
                     <td className="px-6 py-4 text-sm text-gray-900">{item.productName}</td>
                     <td className="px-6 py-4 text-sm text-gray-900">{item.sku}</td>
-                    <td className="px-6 py-4 text-sm text-gray-900">{item.availableStock}</td>
+                    <StockTableCell 
+                      currentStock={item.availableStock}
+                      minStock={item.minStock}
+                      maxStock={item.maxStock}
+                      unit="шт"
+                    />
                     <td className="px-6 py-4 text-sm text-gray-900">{item.reservedStock}</td>
                     <td className="px-6 py-4 text-sm text-gray-900">{item.minStock} / {item.maxStock ?? '-'}</td>
                     <td className="px-6 py-4 text-right text-sm">
@@ -153,6 +183,20 @@ const InventoryPage: React.FC = () => {
           </table>
         </div>
       </div>
+
+      {/* Модальные окна */}
+      <ExportModal
+        isOpen={isExportModalOpen}
+        onClose={() => setIsExportModalOpen(false)}
+        exportType="inventory"
+        title="Экспорт остатков"
+      />
+      
+      <TemplateModal
+        isOpen={isTemplateModalOpen}
+        onClose={() => setIsTemplateModalOpen(false)}
+        templateType="purchase"
+      />
     </div>
   );
 };

@@ -174,5 +174,15 @@ export const labelService = {
       }
     });
     return response.data;
+  },
+
+  // Печать этикетки для товара
+  async printProductLabel(data: {
+    productId: string;
+    templateId?: string;
+    quantity?: number;
+  }): Promise<PrintJobResponse> {
+    const response = await apiClient.post<PrintJobResponse>('/labels/print-product', data);
+    return response.data;
   }
 };

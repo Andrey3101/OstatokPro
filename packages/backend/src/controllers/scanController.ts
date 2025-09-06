@@ -242,6 +242,62 @@ export const scanController = {
     }
   },
 
+  // Печать этикетки после сканирования
+  async printLabelAfterScan(req: Request, res: Response) {
+    try {
+      if (!req.user) {
+        return res.status(401).json({
+          success: false,
+          error: { message: 'User not authenticated' }
+        });
+      }
+
+      const { productId, templateId } = req.body;
+
+      if (!productId) {
+        return res.status(400).json({
+          success: false,
+          error: { message: 'Product ID is required' }
+        });
+      }
+
+      logger.info('Print label after scan attempt', {
+        userId: req.user.userId,
+        productId,
+        templateId
+      });
+
+      // Используем сервис сканирования для печати этикетки
+      const result = await BarcodeScanService.printLabelForScannedProduct(
+        productId,
+        req.user.userId,
+        req.user.companyId,
+        templateId
+      );
+
+      if (!result.success) {
+        return res.status(400).json({
+          success: false,
+          error: { message: result.message }
+        });
+      }
+
+      return res.status(200).json({
+        success: true,
+        message: 'Этикетка успешно напечатана',
+        data: {
+          printJob: result.printJob
+        }
+      });
+    } catch (error) {
+      logger.error('Print label after scan error:', error);
+      return res.status(500).json({
+        success: false,
+        error: { message: 'Internal server error' }
+      });
+    }
+  },
+
   // Получить результаты сканирования
   async getScanResults(req: Request, res: Response) {
     try {

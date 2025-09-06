@@ -24,6 +24,9 @@ router.delete('/:id', authMiddleware.requireRole(['admin', 'manager']), labelCon
 // Печать этикеток
 router.post('/:id/print', labelController.printLabel);
 
+// Печать этикетки товара
+router.post('/print-product', labelController.printProductLabel);
+
 // Принтеры
 router.get('/printers', labelController.getPrinters);
 router.post('/printers', authMiddleware.requireRole(['admin', 'manager']), labelController.createPrinter);

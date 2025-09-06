@@ -1,5 +1,8 @@
 import { Request, Response } from 'express';
+import { PrismaClient } from '@prisma/client';
 import { logger } from '../utils/logger';
+
+const prisma = new PrismaClient();
 
 export const labelController = {
   // === ШАБЛОНЫ ЭТИКЕТОК ===
@@ -489,15 +492,37 @@ export const labelController = {
       }
 
       const { id } = req.params;
+      const { templateId, printerId, quantity = 1, data = {} } = req.body;
       
       logger.info('Label print attempt', { 
         userId: req.user.userId,
-        labelId: id
+        labelId: id,
+        templateId,
+        printerId
       });
+
+      // Импортируем сервис печати
+      const { LabelPrintService } = await import('../services/labelPrintService');
+      const labelPrintService = new LabelPrintService();
+
+      // Создаем задачу печати
+      const printJob = await labelPrintService.createPrintJob({
+        labelId: id || 'default',
+        templateId: templateId || 'default',
+        printerId: printerId || 'default',
+        quantity,
+        data,
+        userId: req.user.userId,
+        companyId: req.user.companyId
+      });
+
+      // Выполняем печать
+      const completedJob = await labelPrintService.executePrintJob(printJob.id);
       
       return res.json({ 
         success: true, 
-        message: 'Этикетка отправлена на печать'
+        message: 'Этикетка отправлена на печать',
+        data: { printJob: completedJob }
       });
       
     } catch (error) {
@@ -509,6 +534,72 @@ export const labelController = {
         error: {
           message: 'Ошибка печати этикетки',
           code: 'PRINT_LABEL_ERROR'
+        }
+      });
+    }
+  },
+
+  // Печать этикетки товара после сканирования
+  async printProductLabel(req: Request, res: Response) {
+    try {
+      if (!req.user) {
+        return res.status(401).json({
+          success: false,
+          error: {
+            message: 'Пользователь не аутентифицирован',
+            code: 'UNAUTHORIZED'
+          }
+        });
+      }
+
+      const { productId, templateId } = req.body;
+      
+      if (!productId) {
+        return res.status(400).json({
+          success: false,
+          error: {
+            message: 'ID товара обязателен',
+            code: 'MISSING_PRODUCT_ID'
+          }
+        });
+      }
+
+      logger.info('Product label print attempt', { 
+        userId: req.user.userId,
+        productId,
+        templateId
+      });
+
+      // Импортируем сервис печати
+      const { LabelPrintService } = await import('../services/labelPrintService');
+      const labelPrintService = new LabelPrintService();
+
+      // Создаем этикетку для товара
+      const printJob = await labelPrintService.createProductLabel({
+        productId,
+        userId: req.user.userId,
+        companyId: req.user.companyId,
+        templateId
+      });
+
+      // Выполняем печать
+      const completedJob = await labelPrintService.executePrintJob(printJob.id);
+      
+      return res.json({ 
+        success: true, 
+        message: 'Этикетка товара отправлена на печать',
+        data: { printJob: completedJob }
+      });
+      
+    } catch (error) {
+      logger.error('Print product label error', {
+        error: error instanceof Error ? error.message : 'Unknown error'
+      });
+      return res.status(500).json({ 
+        success: false, 
+        error: {
+          message: 'Ошибка печати этикетки товара',
+          code: 'PRINT_PRODUCT_LABEL_ERROR'
         }
       });
     }
@@ -530,19 +621,33 @@ export const labelController = {
       }
 
       logger.info('Printers requested', { userId: req.user.userId });
+
+      // Получаем принтеры пользователя из базы данных
+      const printers = await (prisma as any).printer.findMany({
+        where: {
+          userId: req.user.userId
+        },
+        orderBy: {
+          createdAt: 'desc'
+        }
+      });
       
       return res.json({ 
         success: true, 
-        printers: [
-          {
-            id: '1',
-            name: 'Основной принтер',
-            type: 'THERMAL',
-            status: 'ONLINE',
-            userId: req.user.userId,
-            createdAt: new Date().toISOString()
-          }
-        ]
+        data: {
+          printers: printers.map((printer: any) => ({
+            id: printer.id,
+            name: printer.name,
+            type: printer.type,
+            model: printer.model,
+            ipAddress: printer.ipAddress,
+            port: printer.port,
+            status: printer.status,
+            settings: printer.settings,
+            createdAt: printer.createdAt,
+            updatedAt: printer.updatedAt
+          }))
+        }
       });
       
     } catch (error) {
@@ -572,25 +677,53 @@ export const labelController = {
         });
       }
 
-      const { name, type, connection, settings } = req.body;
+      const { name, type, model, ipAddress, port, settings } = req.body;
+      
+      if (!name || !type) {
+        return res.status(400).json({
+          success: false,
+          error: {
+            message: 'Название и тип принтера обязательны',
+            code: 'MISSING_REQUIRED_FIELDS'
+          }
+        });
+      }
       
       logger.info('Printer creation attempt', { 
         userId: req.user.userId,
         name,
         type
       });
+
+      // Создаем принтер в базе данных
+      const printer = await (prisma as any).printer.create({
+        data: {
+          userId: req.user.userId,
+          name,
+          type,
+          model: model || null,
+          ipAddress: ipAddress || null,
+          port: port || null,
+          status: 'ACTIVE',
+          settings: settings || {}
+        }
+      });
       
       return res.status(201).json({ 
         success: true, 
-        printer: {
-          id: 'new-printer-id',
-          name,
-          type,
-          connection,
-          settings,
-          status: 'OFFLINE',
-          userId: req.user.userId,
-          createdAt: new Date().toISOString()
+        data: {
+          printer: {
+            id: printer.id,
+            name: printer.name,
+            type: printer.type,
+            model: printer.model,
+            ipAddress: printer.ipAddress,
+            port: printer.port,
+            status: printer.status,
+            settings: printer.settings,
+            createdAt: printer.createdAt,
+            updatedAt: printer.updatedAt
+          }
         }
       });
       
@@ -624,16 +757,40 @@ export const labelController = {
       const { id } = req.params;
       
       logger.info('Printer requested by ID', { userId: req.user.userId, printerId: id });
+
+      // Получаем принтер из базы данных
+      const printer = await (prisma as any).printer.findFirst({
+        where: {
+          id,
+          userId: req.user.userId
+        }
+      });
+
+      if (!printer) {
+        return res.status(404).json({
+          success: false,
+          error: {
+            message: 'Принтер не найден',
+            code: 'PRINTER_NOT_FOUND'
+          }
+        });
+      }
       
       return res.json({ 
         success: true, 
-        printer: {
-          id,
-          name: 'Основной принтер',
-          type: 'THERMAL',
-          status: 'ONLINE',
-          userId: req.user.userId,
-          createdAt: new Date().toISOString()
+        data: {
+          printer: {
+            id: printer.id,
+            name: printer.name,
+            type: printer.type,
+            model: printer.model,
+            ipAddress: printer.ipAddress,
+            port: printer.port,
+            status: printer.status,
+            settings: printer.settings,
+            createdAt: printer.createdAt,
+            updatedAt: printer.updatedAt
+          }
         }
       });
       

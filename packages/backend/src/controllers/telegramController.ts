@@ -24,7 +24,7 @@ export const telegramController = {
       }
 
       // Ищем пользователя по email
-      const user = await prisma.user.findFirst({
+      const user = await (prisma.user as any).findFirst({
         where: { email }
       });
 
@@ -38,7 +38,7 @@ export const telegramController = {
         });
       }
 
-      if (user.status !== 'ACTIVE') {
+      if ((user as any).status !== 'ACTIVE') {
         return res.status(403).json({
           success: false,
           error: {
@@ -49,7 +49,7 @@ export const telegramController = {
       }
 
       // Обновляем или создаем связь с Telegram
-      await prisma.user.update({
+      await (prisma.user as any).update({
         where: { id: user.id },
         data: {
           telegramId: telegramId.toString()
@@ -59,9 +59,9 @@ export const telegramController = {
       // Генерируем JWT токен напрямую
       const tokenPayload = {
         userId: user.id,
-        companyId: user.companyId,
+        companyId: (user as any).companyId,
         email: user.email,
-        role: user.role
+        role: (user as any).role
       };
 
       const accessToken = (jwt.sign as any)(tokenPayload, config.jwt.secret!, { 
@@ -75,12 +75,12 @@ export const telegramController = {
         data: {
           user: {
             id: user.id,
-            companyId: user.companyId,
+            companyId: (user as any).companyId,
             email: user.email,
-            firstName: user.firstName,
-            lastName: user.lastName,
-            role: user.role,
-            isActive: user.status === 'ACTIVE',
+            firstName: (user as any).firstName,
+            lastName: (user as any).lastName,
+            role: (user as any).role,
+            isActive: (user as any).status === 'ACTIVE',
             createdAt: user.createdAt.toISOString(),
             updatedAt: user.updatedAt.toISOString()
           },
@@ -117,7 +117,7 @@ export const telegramController = {
         });
       }
 
-      const user = await prisma.user.findFirst({
+      const user = await (prisma.user as any).findFirst({
         where: { telegramId: telegramId.toString() }
       });
 
@@ -136,12 +136,12 @@ export const telegramController = {
         data: {
           user: {
             id: user.id,
-            companyId: user.companyId,
+            companyId: (user as any).companyId,
             email: user.email,
-            firstName: user.firstName,
-            lastName: user.lastName,
-            role: user.role,
-            isActive: user.status === 'ACTIVE',
+            firstName: (user as any).firstName,
+            lastName: (user as any).lastName,
+            role: (user as any).role,
+            isActive: (user as any).status === 'ACTIVE',
             createdAt: user.createdAt.toISOString(),
             updatedAt: user.updatedAt.toISOString()
           }
@@ -177,7 +177,7 @@ export const telegramController = {
       }
 
       // Проверяем, что пользователь существует
-      const user = await prisma.user.findUnique({
+      const user = await (prisma.user as any).findUnique({
         where: { id: userId }
       });
 
@@ -192,7 +192,7 @@ export const telegramController = {
       }
 
       // Проверяем, что Telegram ID не занят другим пользователем
-      const existingUser = await prisma.user.findFirst({
+      const existingUser = await (prisma.user as any).findFirst({
         where: { 
           telegramId: telegramId.toString(),
           id: { not: userId }
@@ -210,7 +210,7 @@ export const telegramController = {
       }
 
       // Обновляем пользователя
-      await prisma.user.update({
+      await (prisma.user as any).update({
         where: { id: userId },
         data: {
           telegramId: telegramId.toString()
@@ -252,7 +252,7 @@ export const telegramController = {
         });
       }
 
-      await prisma.user.update({
+      await (prisma.user as any).update({
         where: { id: userId },
         data: {
           telegramId: null
@@ -306,7 +306,7 @@ export const telegramController = {
         });
       }
 
-      const notifications = await prisma.notification.findMany({
+      const notifications = await (prisma as any).notification.findMany({
         where: { userId },
         orderBy: { createdAt: 'desc' },
         take: 50
@@ -321,7 +321,7 @@ export const telegramController = {
             title: notification.title,
             message: notification.message,
             data: notification.data,
-            isRead: notification.isRead,
+            isRead: notification.read,
             createdAt: notification.createdAt.toISOString()
           }))
         }
@@ -355,14 +355,14 @@ export const telegramController = {
         });
       }
 
-      const notification = await prisma.notification.create({
+      const notification = await (prisma as any).notification.create({
         data: {
           userId,
           type,
           title,
           message,
           data: data || {},
-          isRead: false
+          read: false
         }
       });
 
@@ -377,7 +377,7 @@ export const telegramController = {
             title: notification.title,
             message: notification.message,
             data: notification.data,
-            isRead: notification.isRead,
+            isRead: notification.read,
             createdAt: notification.createdAt.toISOString()
           }
         },

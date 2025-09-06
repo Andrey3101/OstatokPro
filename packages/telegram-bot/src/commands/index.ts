@@ -8,6 +8,7 @@ import { ordersCommand } from './orders';
 import { analyticsCommand } from './analytics';
 import { settingsCommand } from './settings';
 import { supportCommand } from './support';
+import { notificationsCommand } from './notifications';
 
 // Функция запуска всех команд
 export function startCommands(bot: Telegraf<Context>): void {
@@ -20,6 +21,7 @@ export function startCommands(bot: Telegraf<Context>): void {
   bot.command('analytics', analyticsCommand);
   bot.command('settings', settingsCommand);
   bot.command('support', supportCommand);
+  bot.command('notifications', notificationsCommand);
 
   // Обработка текстовых сообщений
   bot.on(message('text'), async (ctx) => {

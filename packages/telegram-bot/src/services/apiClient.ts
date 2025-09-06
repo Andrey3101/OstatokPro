@@ -531,6 +531,67 @@ export const apiService = {
       logger.error('Error getting telegram notification stats:', error);
       throw error;
     }
+  },
+
+  // Telegram уведомления - новые методы
+  async createLinkRequest(): Promise<ApiResponse<any>> {
+    try {
+      const response = await apiClient.post('/telegram-notifications/link');
+      return response.data;
+    } catch (error) {
+      logger.error('Error creating link request:', error);
+      throw error;
+    }
+  },
+
+  async confirmLink(data: { token: string; telegramId: string }): Promise<ApiResponse<any>> {
+    try {
+      const response = await apiClient.post('/telegram-notifications/confirm', data);
+      return response.data;
+    } catch (error) {
+      logger.error('Error confirming link:', error);
+      throw error;
+    }
+  },
+
+  async unlinkTelegram(): Promise<ApiResponse<any>> {
+    try {
+      const response = await apiClient.post('/telegram-notifications/unlink');
+      return response.data;
+    } catch (error) {
+      logger.error('Error unlinking telegram:', error);
+      throw error;
+    }
+  },
+
+  async toggleNotifications(enabled: boolean): Promise<ApiResponse<any>> {
+    try {
+      const response = await apiClient.post('/telegram-notifications/toggle', { enabled });
+      return response.data;
+    } catch (error) {
+      logger.error('Error toggling notifications:', error);
+      throw error;
+    }
+  },
+
+  async getTelegramStatus(): Promise<ApiResponse<any>> {
+    try {
+      const response = await apiClient.get('/telegram-notifications/status');
+      return response.data;
+    } catch (error) {
+      logger.error('Error getting telegram status:', error);
+      throw error;
+    }
+  },
+
+  async getLinkHistory(): Promise<ApiResponse<any>> {
+    try {
+      const response = await apiClient.get('/telegram-notifications/history');
+      return response.data;
+    } catch (error) {
+      logger.error('Error getting link history:', error);
+      throw error;
+    }
   }
 };
 

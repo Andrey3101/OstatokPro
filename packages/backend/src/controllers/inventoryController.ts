@@ -1,5 +1,8 @@
 import { Request, Response } from 'express';
+import { PrismaClient } from '@prisma/client';
 import { logger } from '../utils/logger';
+
+const prisma = new PrismaClient();
 
 export const inventoryController = {
   // Получение списка остатков
@@ -7,60 +10,62 @@ export const inventoryController = {
     try {
       logger.info('Inventory list requested', { userId: req.user?.userId });
 
-      // Моковые данные для остатков
-      const mockInventory = [
-        {
-          id: '1',
-          productId: 'prod_001',
-          productName: 'Смартфон iPhone 15',
-          sku: 'IPH15-128-BLK',
-          currentStock: 25,
-          minStock: 10,
-          maxStock: 100,
-          reservedStock: 5,
-          availableStock: 20,
-          unit: 'шт',
-          location: 'Склад A, Полка 1',
-          lastUpdated: new Date().toISOString(),
-          status: 'in_stock'
+      if (!req.user?.companyId) {
+        return res.status(401).json({
+          success: false,
+          error: { message: 'Unauthorized' }
+        });
+      }
+
+      // Получаем остатки из базы данных для компании пользователя
+      const inventory = await (prisma.inventory as any).findMany({
+        where: {
+          userId: {
+            in: await (prisma.user as any).findMany({
+              where: { companyId: req.user.companyId },
+              select: { id: true }
+            }).then((users: any) => users.map((u: any) => u.id))
+          }
         },
-        {
-          id: '2',
-          productId: 'prod_002',
-          productName: 'Ноутбук MacBook Pro',
-          sku: 'MBP-14-M2',
-          currentStock: 8,
-          minStock: 15,
-          maxStock: 50,
-          reservedStock: 2,
-          availableStock: 6,
-          unit: 'шт',
-          location: 'Склад A, Полка 2',
-          lastUpdated: new Date(Date.now() - 1000 * 60 * 60 * 24).toISOString(),
-          status: 'low_stock'
+        include: {
+          product: {
+            select: {
+              id: true,
+              name: true,
+              sku: true,
+              barcode: true
+            }
+          }
         },
-        {
-          id: '3',
-          productId: 'prod_003',
-          productName: 'Наушники AirPods Pro',
-          sku: 'APP-2ND-GEN',
-          currentStock: 0,
-          minStock: 20,
-          maxStock: 200,
-          reservedStock: 0,
-          availableStock: 0,
-          unit: 'шт',
-          location: 'Склад B, Полка 3',
-          lastUpdated: new Date(Date.now() - 1000 * 60 * 60 * 48).toISOString(),
-          status: 'out_of_stock'
+        orderBy: {
+          lastUpdated: 'desc'
         }
-      ];
+      });
+
+      // Форматируем данные для ответа
+      const formattedInventory = inventory.map((item: any) => ({
+        id: item.id,
+        productId: item.productId,
+        productName: item.product.name,
+        sku: item.product.sku,
+        barcode: item.product.barcode,
+        currentStock: item.quantity,
+        minStock: (item as any).minQuantity || 0,
+        maxStock: (item as any).maxQuantity || 0,
+        reservedStock: item.reservedQuantity || 0,
+        availableStock: item.quantity - (item.reservedQuantity || 0),
+        unit: (item as any).unit || 'шт',
+        location: (item as any).location || 'Не указано',
+        lastUpdated: item.lastUpdated.toISOString(),
+        status: item.quantity === 0 ? 'out_of_stock' : 
+                item.quantity <= ((item as any).minQuantity || 0) ? 'low_stock' : 'in_stock'
+      }));
 
       return res.status(200).json({
         success: true,
         data: {
-          inventory: mockInventory,
-          total: mockInventory.length
+          inventory: formattedInventory,
+          total: formattedInventory.length
         }
       });
     } catch (error) {
@@ -84,26 +89,65 @@ export const inventoryController = {
       const { id } = req.params;
       logger.info('Inventory item requested', { userId: req.user?.userId, itemId: id });
 
-      // Моковые данные
-      const mockItem = {
-        id,
-        productId: 'prod_001',
-        productName: 'Смартфон iPhone 15',
-        sku: 'IPH15-128-BLK',
-        currentStock: 25,
-        minStock: 10,
-        maxStock: 100,
-        reservedStock: 5,
-        availableStock: 20,
-        unit: 'шт',
-        location: 'Склад A, Полка 1',
-        lastUpdated: new Date().toISOString(),
-        status: 'in_stock'
+      if (!req.user?.companyId) {
+        return res.status(401).json({
+          success: false,
+          error: { message: 'Unauthorized' }
+        });
+      }
+
+      // Получаем остаток из базы данных
+      const inventoryItem = await (prisma.inventory as any).findFirst({
+        where: {
+          id,
+          userId: {
+            in: await (prisma.user as any).findMany({
+              where: { companyId: req.user.companyId },
+              select: { id: true }
+            }).then((users: any) => users.map((u: any) => u.id))
+          }
+        },
+        include: {
+          product: {
+            select: {
+              id: true,
+              name: true,
+              sku: true,
+              barcode: true
+            }
+          }
+        }
+      });
+
+      if (!inventoryItem) {
+        return res.status(404).json({
+          success: false,
+          error: { message: 'Остаток не найден' }
+        });
+      }
+
+      // Форматируем данные для ответа
+      const formattedItem = {
+        id: inventoryItem.id,
+        productId: inventoryItem.productId,
+        productName: inventoryItem.product.name,
+        sku: inventoryItem.product.sku,
+        barcode: inventoryItem.product.barcode,
+        currentStock: inventoryItem.quantity,
+        minStock: (inventoryItem as any).minQuantity || 0,
+        maxStock: (inventoryItem as any).maxQuantity || 0,
+        reservedStock: inventoryItem.reservedQuantity || 0,
+        availableStock: inventoryItem.quantity - (inventoryItem.reservedQuantity || 0),
+        unit: (inventoryItem as any).unit || 'шт',
+        location: (inventoryItem as any).location || 'Не указано',
+        lastUpdated: inventoryItem.lastUpdated.toISOString(),
+        status: inventoryItem.quantity === 0 ? 'out_of_stock' : 
+                inventoryItem.quantity <= ((inventoryItem as any).minQuantity || 0) ? 'low_stock' : 'in_stock'
       };
 
       return res.status(200).json({
         success: true,
-        data: { item: mockItem }
+        data: { item: formattedItem }
       });
     } catch (error) {
       logger.error('Get inventory item error', {
@@ -124,7 +168,7 @@ export const inventoryController = {
   updateInventoryItem: async (req: Request, res: Response) => {
     try {
       const { id } = req.params;
-      const { currentStock, minStock, maxStock, location } = req.body;
+      const { currentStock, minStock, maxStock, location, unit } = req.body;
 
       logger.info('Inventory item update requested', { 
         userId: req.user?.userId, 
@@ -132,26 +176,77 @@ export const inventoryController = {
         updateData: req.body
       });
 
-      // В реальном приложении здесь было бы обновление в базе данных
-      const updatedItem = {
-        id,
-        productId: 'prod_001',
-        productName: 'Смартфон iPhone 15',
-        sku: 'IPH15-128-BLK',
-        currentStock: currentStock || 25,
-        minStock: minStock || 10,
-        maxStock: maxStock || 100,
-        reservedStock: 5,
-        availableStock: (currentStock || 25) - 5,
-        unit: 'шт',
-        location: location || 'Склад A, Полка 1',
-        lastUpdated: new Date().toISOString(),
-        status: currentStock > (minStock || 10) ? 'in_stock' : 'low_stock'
+      if (!req.user?.companyId) {
+        return res.status(401).json({
+          success: false,
+          error: { message: 'Unauthorized' }
+        });
+      }
+
+      // Проверяем, что остаток принадлежит компании пользователя
+      const existingItem = await (prisma.inventory as any).findFirst({
+        where: {
+          id,
+          userId: {
+            in: await (prisma.user as any).findMany({
+              where: { companyId: req.user.companyId },
+              select: { id: true }
+            }).then((users: any) => users.map((u: any) => u.id))
+          }
+        }
+      });
+
+      if (!existingItem) {
+        return res.status(404).json({
+          success: false,
+          error: { message: 'Остаток не найден' }
+        });
+      }
+
+      // Обновляем остаток в базе данных
+      const updatedItem = await prisma.inventory.update({
+        where: { id },
+        data: {
+          quantity: currentStock !== undefined ? currentStock : existingItem.quantity,
+          ...(minStock !== undefined && { minQuantity: minStock }),
+          ...(maxStock !== undefined && { maxQuantity: maxStock }),
+          ...(location !== undefined && { location }),
+          ...(unit !== undefined && { unit })
+        },
+        include: {
+          product: {
+            select: {
+              id: true,
+              name: true,
+              sku: true,
+              barcode: true
+            }
+          }
+        }
+      });
+
+      // Форматируем данные для ответа
+      const formattedItem = {
+        id: updatedItem.id,
+        productId: updatedItem.productId,
+        productName: updatedItem.product.name,
+        sku: updatedItem.product.sku,
+        barcode: updatedItem.product.barcode,
+        currentStock: updatedItem.quantity,
+        minStock: (updatedItem as any).minQuantity || 0,
+        maxStock: (updatedItem as any).maxQuantity || 0,
+        reservedStock: updatedItem.reservedQuantity || 0,
+        availableStock: updatedItem.quantity - (updatedItem.reservedQuantity || 0),
+        unit: (updatedItem as any).unit || 'шт',
+        location: (updatedItem as any).location || 'Не указано',
+        lastUpdated: updatedItem.lastUpdated.toISOString(),
+        status: updatedItem.quantity === 0 ? 'out_of_stock' : 
+                updatedItem.quantity <= ((updatedItem as any).minQuantity || 0) ? 'low_stock' : 'in_stock'
       };
 
       return res.status(200).json({
         success: true,
-        data: { item: updatedItem },
+        data: { item: formattedItem },
         message: 'Остаток успешно обновлен'
       });
     } catch (error) {
@@ -266,18 +361,55 @@ export const inventoryController = {
     try {
       logger.info('Inventory stats requested', { userId: req.user?.userId });
 
-      const mockStats = {
-        totalItems: 150,
-        inStock: 120,
-        lowStock: 20,
-        outOfStock: 10,
-        totalValue: 2500000,
-        averageStock: 25.5
+      if (!req.user?.companyId) {
+        return res.status(401).json({
+          success: false,
+          error: { message: 'Unauthorized' }
+        });
+      }
+
+      // Получаем статистику из базы данных
+      const inventoryItems = await (prisma.inventory as any).findMany({
+        where: {
+          userId: {
+            in: await (prisma.user as any).findMany({
+              where: { companyId: req.user.companyId },
+              select: { id: true }
+            }).then((users: any) => users.map((u: any) => u.id))
+          }
+        },
+        include: {
+          product: {
+            select: {
+              costPrice: true
+            }
+          }
+        }
+      });
+
+      const totalItems = inventoryItems.length;
+      const inStock = inventoryItems.filter((item: any) => item.quantity > ((item as any).minQuantity || 0)).length;
+      const lowStock = inventoryItems.filter((item: any) => item.quantity > 0 && item.quantity <= ((item as any).minQuantity || 0)).length;
+      const outOfStock = inventoryItems.filter((item: any) => item.quantity === 0).length;
+      
+      const totalValue = inventoryItems.reduce((sum: any, item: any) => {
+        return sum + (item.quantity * ((item.product as any).costPrice || 0));
+      }, 0);
+      
+      const averageStock = totalItems > 0 ? inventoryItems.reduce((sum: any, item: any) => sum + item.quantity, 0) / totalItems : 0;
+
+      const stats = {
+        totalItems,
+        inStock,
+        lowStock,
+        outOfStock,
+        totalValue,
+        averageStock: Math.round(averageStock * 100) / 100
       };
 
       return res.status(200).json({
         success: true,
-        data: { stats: mockStats }
+        data: { stats }
       });
     } catch (error) {
       logger.error('Get inventory stats error', {
@@ -299,19 +431,48 @@ export const inventoryController = {
     try {
       logger.info('Low stock alerts requested', { userId: req.user?.userId });
 
-      const mockAlerts = [
-        {
-          id: '2',
-          productName: 'Ноутбук MacBook Pro',
-          currentStock: 8,
-          minStock: 15,
-          status: 'critical'
+      if (!req.user?.companyId) {
+        return res.status(401).json({
+          success: false,
+          error: { message: 'Unauthorized' }
+        });
+      }
+
+      // Получаем товары с низким остатком из базы данных
+      const lowStockItems = await (prisma.inventory as any).findMany({
+        where: {
+          userId: {
+            in: await (prisma.user as any).findMany({
+              where: { companyId: req.user.companyId },
+              select: { id: true }
+            }).then((users: any) => users.map((u: any) => u.id))
+          },
+          quantity: {
+            gt: 0
+          }
+        },
+        include: {
+          product: {
+            select: {
+              name: true
+            }
+          }
         }
-      ];
+      });
+
+      const alerts = lowStockItems
+        .filter((item: any) => item.quantity <= ((item as any).minQuantity || 0))
+        .map((item: any) => ({
+          id: item.id,
+          productName: item.product.name,
+          currentStock: item.quantity,
+          minStock: (item as any).minQuantity || 0,
+          status: item.quantity === 0 ? 'out_of_stock' : 'critical'
+        }));
 
       return res.status(200).json({
         success: true,
-        data: { alerts: mockAlerts }
+        data: { alerts }
       });
     } catch (error) {
       logger.error('Get low stock alerts error', {
@@ -333,19 +494,44 @@ export const inventoryController = {
     try {
       logger.info('Out of stock alerts requested', { userId: req.user?.userId });
 
-      const mockAlerts = [
-        {
-          id: '3',
-          productName: 'Наушники AirPods Pro',
-          currentStock: 0,
-          minStock: 20,
-          status: 'out_of_stock'
+      if (!req.user?.companyId) {
+        return res.status(401).json({
+          success: false,
+          error: { message: 'Unauthorized' }
+        });
+      }
+
+      // Получаем товары без остатков из базы данных
+      const outOfStockItems = await (prisma.inventory as any).findMany({
+        where: {
+          userId: {
+            in: await (prisma.user as any).findMany({
+              where: { companyId: req.user.companyId },
+              select: { id: true }
+            }).then((users: any) => users.map((u: any) => u.id))
+          },
+          quantity: 0
+        },
+        include: {
+          product: {
+            select: {
+              name: true
+            }
+          }
         }
-      ];
+      });
+
+      const alerts = outOfStockItems.map((item: any) => ({
+        id: item.id,
+        productName: item.product.name,
+        currentStock: 0,
+        minStock: (item as any).minQuantity || 0,
+        status: 'out_of_stock'
+      }));
 
       return res.status(200).json({
         success: true,
-        data: { alerts: mockAlerts }
+        data: { alerts }
       });
     } catch (error) {
       logger.error('Get out of stock alerts error', {

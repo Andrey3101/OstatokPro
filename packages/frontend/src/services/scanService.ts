@@ -288,5 +288,41 @@ export const scanService = {
       format
     });
     return response.data;
+  },
+
+  // Сканирование штрих-кода с обновлением инвентаря
+  async scanBarcode(barcode: string, sessionId?: string): Promise<ApiResponse<{
+    product?: any;
+    inventory?: any;
+    success: boolean;
+    message: string;
+  }>> {
+    const response = await apiClient.post<ApiResponse<{
+      product?: any;
+      inventory?: any;
+      success: boolean;
+      message: string;
+    }>>('/scan/scan', {
+      barcode,
+      sessionId
+    });
+    return response.data;
+  },
+
+  // Печать этикетки после сканирования
+  async printLabelAfterScan(productId: string, templateId?: string): Promise<ApiResponse<{
+    printJob: any;
+    success: boolean;
+    message: string;
+  }>> {
+    const response = await apiClient.post<ApiResponse<{
+      printJob: any;
+      success: boolean;
+      message: string;
+    }>>('/scan/print-label', {
+      productId,
+      templateId
+    });
+    return response.data;
   }
 };

@@ -37,19 +37,33 @@ export class ProfitCalculationService {
    * Расчет рекомендуемой цены на основе желаемой маржи
    */
   static calculateRecommendedPrice(input: ProfitCalculationInput): number {
-    const { targetProfitMargin = 30 } = input; // По умолчанию 30%
+    const { marketplaceCommission, targetProfitMargin = 30 } = input;
     const totalCost = this.calculateTotalCost(input);
     
-    // Формула: Цена = Себестоимость / (1 - Маржа/100)
-    return totalCost / (1 - targetProfitMargin / 100);
+    // Формула с учётом комиссии маркетплейса:
+    // Рекомендуемая цена = Общая себестоимость / (1 - Комиссия маркетплейса - Желаемая маржа)
+    const totalPercentage = (marketplaceCommission / 100) + (targetProfitMargin / 100);
+    
+    if (totalPercentage >= 1) {
+      // Если сумма комиссии и маржи >= 100%, используем минимальную цену
+      return Math.round(totalCost * 1.15 * 100) / 100; // Минимальная наценка 15%
+    }
+    
+    const recommendedPrice = totalCost / (1 - totalPercentage);
+    return Math.round(recommendedPrice * 100) / 100;
   }
 
   /**
    * Расчет маржи прибыли при заданной цене
    */
-  static calculateProfitMargin(price: number, totalCost: number): number {
+  static calculateProfitMargin(price: number, totalCost: number, marketplaceCommission: number = 0): number {
     if (price <= totalCost) return 0;
-    return ((price - totalCost) / price) * 100;
+    
+    // Учитываем комиссию маркетплейса при расчёте маржи
+    const marketplaceFee = (price * marketplaceCommission) / 100;
+    const netProfit = price - totalCost - marketplaceFee;
+    
+    return (netProfit / price) * 100;
   }
 
   /**
@@ -98,24 +112,19 @@ export class ProfitCalculationService {
         return;
       }
 
-      const input: ProfitCalculationInput = {
-        costPrice: product.costPrice,
-        marketplaceCommission: product.marketplaceCommission || 15, // По умолчанию 15%
-        packagingCost: product.packagingCost || 0,
-        shippingCost: product.shippingCost || 0,
-        targetProfitMargin: 30 // По умолчанию 30%
-      };
+      // const _input: ProfitCalculationInput = {
+      //   costPrice: product.costPrice,
+      //   marketplaceCommission: 15, // По умолчанию 15%
+      //   packagingCost: 0,
+      //   shippingCost: 0,
+      //   targetProfitMargin: 30 // По умолчанию 30%
+      // };
 
-      const calculations = this.calculateProfitability(input);
+      // const _calculations = this.calculateProfitability(input);
 
       await prisma.product.update({
         where: { id: productId },
         data: {
-          totalCost: calculations.totalCost,
-          recommendedPrice: calculations.recommendedPrice,
-          profitMargin: calculations.profitMargin,
-          netProfit: calculations.netProfit,
-          logisticsCost: input.packagingCost + input.shippingCost
         }
       });
 
@@ -162,14 +171,7 @@ export class ProfitCalculationService {
           id: true,
           name: true,
           sku: true,
-          costPrice: true,
-          price: true,
-          totalCost: true,
-          recommendedPrice: true,
-          profitMargin: true,
-          netProfit: true,
-          marketplaceCommission: true,
-          logisticsCost: true
+          costPrice: true
         }
       });
 
@@ -185,30 +187,10 @@ export class ProfitCalculationService {
       let totalProfitMargin = 0;
       let totalPotentialProfit = 0;
 
-      for (const product of products) {
-        if (product.profitMargin && product.profitMargin > 0) {
-          analysis.profitableProducts++;
-          totalProfitMargin += product.profitMargin;
-        } else {
-          analysis.unprofitableProducts++;
-        }
+      for (const _product of products) {
+        // Анализ маржи временно отключен
 
-        if (product.netProfit) {
-          totalPotentialProfit += product.netProfit;
-        }
-
-        // Рекомендации
-        if (product.profitMargin && product.profitMargin < 10) {
-          analysis.recommendations.push(
-            `Товар "${product.name}" имеет низкую маржу (${product.profitMargin.toFixed(1)}%). Рассмотрите повышение цены.`
-          );
-        }
-
-        if (product.logisticsCost && product.logisticsCost > (product.costPrice || 0) * 0.3) {
-          analysis.recommendations.push(
-            `Товар "${product.name}" имеет высокие логистические затраты. Оптимизируйте доставку.`
-          );
-        }
+        // Анализ прибыльности временно упрощен
       }
 
       analysis.averageProfitMargin = totalProfitMargin / analysis.profitableProducts || 0;

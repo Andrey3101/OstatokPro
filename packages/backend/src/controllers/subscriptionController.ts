@@ -105,12 +105,12 @@ export const subscriptionController = {
         status: 'active',
         startDate: new Date(),
         endDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000), // 30 дней
-        paymentMethodId: paymentMethodId || 'mock_payment_method',
+        paymentMethodId: paymentMethodId || null,
         amount: planId === 'basic' ? 990 : planId === 'pro' ? 1990 : 4990
       };
 
       // Обновляем подписку пользователя
-      const updatedUser = await prisma.user.update({
+      const updatedUser = await (prisma.user as any).update({
         where: { id: req.user.userId },
         data: {
           subscription: planId.toUpperCase(),
@@ -137,8 +137,8 @@ export const subscriptionController = {
           },
           user: {
             id: updatedUser.id,
-            subscription: updatedUser.subscription,
-            subscriptionExpiresAt: updatedUser.subscriptionExpiresAt
+            subscription: (updatedUser as any).subscription,
+            subscriptionExpiresAt: (updatedUser as any).subscriptionExpiresAt
           }
         }
       });
@@ -161,7 +161,7 @@ export const subscriptionController = {
         });
       }
 
-      const user = await prisma.user.findUnique({
+      const user = await (prisma.user as any).findUnique({
         where: { id: req.user.userId },
         select: {
           subscription: true,
@@ -173,13 +173,13 @@ export const subscriptionController = {
         success: true,
         data: {
           subscription: user ? {
-            planId: user.subscription.toLowerCase(),
+            planId: (user as any).subscription.toLowerCase(),
             status: 'active',
-            expiresAt: user.subscriptionExpiresAt
+            expiresAt: (user as any).subscriptionExpiresAt
           } : null,
           user: {
-            subscription: user?.subscription,
-            subscriptionExpiresAt: user?.subscriptionExpiresAt
+            subscription: (user as any)?.subscription,
+            subscriptionExpiresAt: (user as any)?.subscriptionExpiresAt
           }
         }
       });
@@ -203,7 +203,7 @@ export const subscriptionController = {
       }
 
       // Возвращаем пользователя на бесплатный план
-      await prisma.user.update({
+      await (prisma.user as any).update({
         where: { id: req.user.userId },
         data: {
           subscription: 'FREE',
@@ -254,7 +254,7 @@ export const subscriptionController = {
       }
 
       // Обновляем пользователя
-      await prisma.user.update({
+      await (prisma.user as any).update({
         where: { id: req.user.userId },
         data: {
           subscription: planId.toUpperCase()

@@ -108,7 +108,7 @@ export class AuthService {
           password: hashedPassword,
           firstName,
           lastName,
-          role: 'USER',
+          role: 'EMPLOYEE',
           status: 'ACTIVE',
           subscription: 'FREE',
           companyId: defaultCompany.id
@@ -116,7 +116,7 @@ export class AuthService {
       });
 
       // Генерируем токены
-      const tokens = this.generateTokens(newUser.id, newUser.companyId, newUser.email, newUser.role);
+      const tokens = this.generateTokens(newUser.id, newUser.companyId || '', newUser.email, newUser.role);
       
       // Сохраняем refresh токен
       refreshTokens.set(tokens.refreshToken, {
@@ -172,7 +172,7 @@ export class AuthService {
       }
 
       // Генерируем токены
-      const tokens = this.generateTokens(user.id, user.companyId, user.email, user.role);
+      const tokens = this.generateTokens(user.id, user.companyId || '', user.email, user.role);
       
       // Сохраняем refresh токен
       refreshTokens.set(tokens.refreshToken, {
@@ -235,7 +235,7 @@ export class AuthService {
       }
 
       // Генерируем новые токены
-      const tokens = this.generateTokens(user.id, user.companyId, user.email, user.role);
+      const tokens = this.generateTokens(user.id, user.companyId || '', user.email, user.role);
       
       // Удаляем старый refresh токен
       refreshTokens.delete(refreshToken);

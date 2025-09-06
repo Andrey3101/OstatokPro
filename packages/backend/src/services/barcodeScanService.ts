@@ -30,6 +30,9 @@ export class BarcodeScanService {
         };
       }
       
+      // Обновление количества товара в инвентаре
+      await this.updateProductInventory(product.id, quantity, userId);
+      
       // Обновление сессии сканирования
       const session = await prisma.scanSession.findUnique({
         where: { id: sessionId, userId }
@@ -40,6 +43,7 @@ export class BarcodeScanService {
         const newItem = {
           barcode,
           productId: product.id,
+          productName: product.name,
           quantity,
           scannedAt: new Date(),
           location
@@ -57,7 +61,7 @@ export class BarcodeScanService {
       
       // Обновление остатков (если это приемка)
       if (session?.type === 'RECEIVING') {
-        await this.updateInventoryOnReceiving(product.id, quantity);
+        await this.updateInventoryOnReceiving(product.id, quantity, userId);
         // Синхронизируем с маркетплейсами
         await this.syncWithMarketplaces(product.id);
       }
@@ -78,7 +82,7 @@ export class BarcodeScanService {
   }
   
   // Обновление остатков при приемке
-  private static async updateInventoryOnReceiving(productId: string, quantity: number): Promise<void> {
+  private static async updateInventoryOnReceiving(productId: string, quantity: number, userId: string): Promise<void> {
     try {
       const inventory = await prisma.inventory.findUnique({
         where: { productId }
@@ -94,9 +98,10 @@ export class BarcodeScanService {
           }
         });
       } else {
-        await prisma.inventory.create({
+        await (prisma.inventory as any).create({
           data: {
             productId,
+            userId,
             quantity,
             availableQuantity: quantity,
             reservedQuantity: 0
@@ -274,13 +279,15 @@ export class BarcodeScanService {
       // Синхронизируем с каждым активным маркетплейсом
       for (const integration of product.user.marketplaceIntegrations) {
         try {
-          await this.updateMarketplaceStock(
-            integration.type,
-            integration.apiKey,
-            integration.apiSecret,
-            product.sku || product.barcode,
-            inventory.quantity
-          );
+          if (integration.apiKey && integration.apiSecret && (product.sku || product.barcode)) {
+            await this.updateMarketplaceStock(
+              integration.type,
+              integration.apiKey,
+              integration.apiSecret,
+              product.sku || product.barcode || '',
+              inventory.quantity
+            );
+          }
 
           logger.info(`Stock synced with ${integration.type}`, {
             productId,
@@ -324,6 +331,10 @@ export class BarcodeScanService {
     sku: string,
     quantity: number
   ): Promise<void> {
+    if (!apiKey) {
+      throw new Error('Ozon API key is required');
+    }
+
     const response = await fetch('https://api-seller.ozon.ru/v1/product/import/stocks', {
       method: 'POST',
       headers: {
@@ -351,6 +362,10 @@ export class BarcodeScanService {
     sku: string,
     quantity: number
   ): Promise<void> {
+    if (!apiKey) {
+      throw new Error('Wildberries API key is required');
+    }
+
     const response = await fetch('https://suppliers-api.wildberries.ru/api/v2/stocks', {
       method: 'PUT',
       headers: {
@@ -375,6 +390,10 @@ export class BarcodeScanService {
     sku: string,
     quantity: number
   ): Promise<void> {
+    if (!apiKey) {
+      throw new Error('Yandex Market API key is required');
+    }
+
     const response = await fetch(`https://api.partner.market.yandex.ru/v2/stocks.json`, {
       method: 'PUT',
       headers: {
@@ -395,6 +414,91 @@ export class BarcodeScanService {
 
     if (!response.ok) {
       throw new Error(`Yandex Market API error: ${response.statusText}`);
+    }
+  }
+
+  // Обновление количества товара в инвентаре
+  private static async updateProductInventory(productId: string, quantity: number, userId: string): Promise<void> {
+    try {
+      // Проверяем, есть ли уже запись в инвентаре
+      const existingInventory = await prisma.inventory.findUnique({
+        where: { productId }
+      });
+
+      if (existingInventory) {
+        // Обновляем существующую запись
+        await prisma.inventory.update({
+          where: { productId },
+          data: {
+            quantity: existingInventory.quantity + quantity,
+            availableQuantity: existingInventory.availableQuantity + quantity,
+            lastUpdated: new Date()
+          }
+        });
+        
+        logger.info(`Updated inventory for product ${productId}: +${quantity} units`);
+      } else {
+        // Создаем новую запись в инвентаре
+        await (prisma.inventory as any).create({
+          data: {
+            productId,
+            userId,
+            quantity: quantity,
+            availableQuantity: quantity,
+            reservedQuantity: 0,
+            lastUpdated: new Date()
+          }
+        });
+        
+        logger.info(`Created inventory for product ${productId}: ${quantity} units`);
+      }
+    } catch (error) {
+      logger.error(`Error updating inventory for product ${productId}:`, error);
+      throw error;
+    }
+  }
+
+  // Печать этикетки для отсканированного товара
+  static async printLabelForScannedProduct(
+    productId: string,
+    userId: string,
+    companyId: string,
+    templateId?: string
+  ): Promise<any> {
+    try {
+      logger.info(`Printing label for product: ${productId}`);
+
+      // Импортируем сервис печати
+      const { LabelPrintService } = await import('./labelPrintService');
+      const labelPrintService = new LabelPrintService();
+
+      // Создаем этикетку для товара
+      const printJob = await labelPrintService.createProductLabel({
+        productId,
+        userId,
+        companyId,
+        templateId
+      });
+
+      // Выполняем печать
+      const completedJob = await labelPrintService.executePrintJob(printJob.id);
+
+      logger.info(`Label printed successfully for product: ${productId}`, {
+        printJobId: completedJob.id
+      });
+
+      return {
+        success: true,
+        message: 'Этикетка успешно напечатана',
+        printJob: completedJob
+      };
+    } catch (error) {
+      logger.error('Error printing label for scanned product:', error);
+      return {
+        success: false,
+        message: 'Ошибка печати этикетки',
+        error: error instanceof Error ? error.message : 'Unknown error'
+      };
     }
   }
 } 

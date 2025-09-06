@@ -1,11 +1,17 @@
 import { Request, Response } from 'express';
+import { PrismaClient } from '@prisma/client';
 import { logger } from '../utils/logger';
+import { MarketplaceSyncService, MarketplaceCredentials } from '../services/marketplaceSyncService';
+
+const prisma = new PrismaClient();
 
 export const marketplaceController = {
   // Получение списка интеграций с маркетплейсами
   getMarketplaceIntegrations: async (req: Request, res: Response) => {
     try {
-      if (!req.user) {
+      const userId = (req as any).user?.userId;
+
+      if (!userId) {
         return res.status(401).json({
           success: false,
           error: {
@@ -15,58 +21,57 @@ export const marketplaceController = {
         });
       }
 
-      logger.info('Marketplace integrations requested', { userId: req.user.userId });
+      logger.info('Marketplace integrations requested', { userId });
+
+      // Получаем интеграции из базы данных
+      const integrations = await (prisma.marketplaceIntegration as any).findMany({
+        where: { userId },
+        orderBy: { createdAt: 'desc' }
+      });
+
+      // Получаем статистику для каждой интеграции
+      const integrationsWithStats = await Promise.all(
+        integrations.map(async (integration: any) => {
+          // Подсчитываем количество товаров
+          const productsCount = await (prisma.product as any).count({
+            where: {
+              userId,
+              marketplace: integration.type
+            }
+          });
+
+          // Подсчитываем количество заказов
+          const ordersCount = await (prisma.order as any).count({
+            where: {
+              userId,
+              marketplace: integration.type
+            }
+          });
+
+          return {
+            id: integration.id,
+            name: integration.name,
+            type: integration.type.toLowerCase(),
+            status: integration.status.toLowerCase(),
+            apiKey: integration.apiKey ? '***hidden***' : null,
+            apiSecret: integration.apiSecret ? '***hidden***' : null,
+            lastSync: integration.updatedAt?.toISOString(),
+            syncStatus: integration.status === 'ACTIVE' ? 'success' : 'error',
+            productsCount,
+            ordersCount,
+            createdAt: integration.createdAt?.toISOString(),
+            updatedAt: integration.updatedAt?.toISOString()
+          };
+        })
+      );
 
       return res.status(200).json({
         success: true,
         data: {
-          integrations: [
-            {
-              id: '1',
-              name: 'Ozon',
-              type: 'ozon',
-              status: 'active',
-              apiKey: '***hidden***',
-              apiSecret: '***hidden***',
-              lastSync: new Date(Date.now() - 3600000).toISOString(),
-              syncStatus: 'success',
-              productsCount: 150,
-              ordersCount: 25,
-              createdAt: new Date().toISOString(),
-              updatedAt: new Date().toISOString()
-            },
-            {
-              id: '2',
-              name: 'Wildberries',
-              type: 'wildberries',
-              status: 'active',
-              apiKey: '***hidden***',
-              apiSecret: '***hidden***',
-              lastSync: new Date(Date.now() - 7200000).toISOString(),
-              syncStatus: 'success',
-              productsCount: 120,
-              ordersCount: 18,
-              createdAt: new Date().toISOString(),
-              updatedAt: new Date().toISOString()
-            },
-            {
-              id: '3',
-              name: 'Яндекс.Маркет',
-              type: 'yandex_market',
-              status: 'inactive',
-              apiKey: '***hidden***',
-              apiSecret: '***hidden***',
-              lastSync: new Date(Date.now() - 86400000).toISOString(),
-              syncStatus: 'error',
-              productsCount: 80,
-              ordersCount: 5,
-              createdAt: new Date().toISOString(),
-              updatedAt: new Date().toISOString()
-            }
-          ],
-          total: 3
+          integrations: integrationsWithStats
         }
       });
+
     } catch (error) {
       logger.error('Get marketplace integrations error', {
         error: error instanceof Error ? error.message : 'Unknown error'
@@ -85,7 +90,10 @@ export const marketplaceController = {
   // Получение интеграции по ID
   getMarketplaceIntegrationById: async (req: Request, res: Response) => {
     try {
-      if (!req.user) {
+      const userId = (req as any).user?.userId;
+      const { id } = req.params;
+
+      if (!userId) {
         return res.status(401).json({
           success: false,
           error: {
@@ -95,44 +103,39 @@ export const marketplaceController = {
         });
       }
 
-      const integrationId = req.params['id'];
+      const integration = await (prisma.marketplaceIntegration as any).findFirst({
+        where: {
+          id,
+          userId
+        }
+      });
 
-      logger.info('Marketplace integration requested', { userId: req.user.userId, integrationId });
+      if (!integration) {
+        return res.status(404).json({
+          success: false,
+          error: {
+            message: 'Интеграция не найдена',
+            code: 'INTEGRATION_NOT_FOUND'
+          }
+        });
+      }
 
       return res.status(200).json({
         success: true,
         data: {
           integration: {
-            id: integrationId,
-            name: 'Ozon',
-            type: 'ozon',
-            status: 'active',
-            apiKey: '***hidden***',
-            apiSecret: '***hidden***',
-            lastSync: new Date(Date.now() - 3600000).toISOString(),
-            syncStatus: 'success',
-            productsCount: 150,
-            ordersCount: 25,
-            settings: {
-              autoSync: true,
-              syncInterval: 30,
-              syncProducts: true,
-              syncOrders: true,
-              syncInventory: true
-            },
-            statistics: {
-              totalProducts: 150,
-              activeProducts: 145,
-              totalOrders: 25,
-              totalRevenue: 45000,
-              lastMonthOrders: 15,
-              lastMonthRevenue: 27000
-            },
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString()
+            id: integration.id,
+            name: integration.name,
+            type: integration.type.toLowerCase(),
+            status: integration.status.toLowerCase(),
+            apiKey: integration.apiKey ? '***hidden***' : null,
+            apiSecret: integration.apiSecret ? '***hidden***' : null,
+            createdAt: integration.createdAt?.toISOString(),
+            updatedAt: integration.updatedAt?.toISOString()
           }
         }
       });
+
     } catch (error) {
       logger.error('Get marketplace integration error', {
         error: error instanceof Error ? error.message : 'Unknown error'
@@ -151,7 +154,10 @@ export const marketplaceController = {
   // Создание новой интеграции с маркетплейсом
   createMarketplaceIntegration: async (req: Request, res: Response) => {
     try {
-      if (!req.user) {
+      const userId = (req as any).user?.userId;
+      const { name, type, apiKey, apiSecret } = req.body;
+
+      if (!userId) {
         return res.status(401).json({
           success: false,
           error: {
@@ -161,47 +167,76 @@ export const marketplaceController = {
         });
       }
 
-      const { name, type, apiKey, apiSecret, settings } = req.body;
+      if (!name || !type || !apiKey) {
+        return res.status(400).json({
+          success: false,
+          error: {
+            message: 'Необходимо указать название, тип и API ключ',
+            code: 'MISSING_REQUIRED_FIELDS'
+          }
+        });
+      }
 
       logger.info('Marketplace integration creation attempt', { 
-        userId: req.user.userId,
+        userId,
         name,
         type
       });
 
-      // TODO: Validate API credentials - apiKey and apiSecret variables will be used here
-      // TODO: Test API connection
+      // Проверяем подключение к API
+      const credentials: MarketplaceCredentials = {
+        apiKey,
+        apiSecret: apiSecret || '',
+        accessToken: '',
+        refreshToken: ''
+      };
+
+      const isConnectionValid = await MarketplaceSyncService.testConnection(type.toUpperCase(), credentials);
       
-      // Suppress unused variable warning - will be used in future implementation
-      void apiKey;
-      void apiSecret;
+      if (!isConnectionValid) {
+        return res.status(400).json({
+          success: false,
+          error: {
+            message: 'Не удалось подключиться к API маркетплейса. Проверьте правильность ключей.',
+            code: 'INVALID_API_CREDENTIALS'
+          }
+        });
+      }
+
+      // Создаем интеграцию
+      const integration = await (prisma.marketplaceIntegration as any).create({
+        data: {
+          userId,
+          name,
+          type: type.toUpperCase(),
+          apiKey,
+          apiSecret: apiSecret || null,
+          status: 'ACTIVE',
+          createdAt: new Date(),
+          updatedAt: new Date()
+        }
+      });
+
+      logger.info('Marketplace integration created', { 
+        userId,
+        integrationId: integration.id,
+        type
+      });
 
       return res.status(201).json({
         success: true,
         data: {
           integration: {
-            id: 'new-integration-id',
-            name,
-            type,
-            status: 'active',
-            apiKey: '***hidden***',
-            apiSecret: '***hidden***',
-            lastSync: null,
-            syncStatus: 'pending',
-            productsCount: 0,
-            ordersCount: 0,
-            settings: settings || {
-              autoSync: true,
-              syncInterval: 30,
-              syncProducts: true,
-              syncOrders: true,
-              syncInventory: true
-            },
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString()
+            id: integration.id,
+            name: integration.name,
+            type: integration.type.toLowerCase(),
+            status: integration.status.toLowerCase(),
+            createdAt: integration.createdAt?.toISOString(),
+            updatedAt: integration.updatedAt?.toISOString()
           }
         }
       });
+
     } catch (error) {
       logger.error('Create marketplace integration error', {
         error: error instanceof Error ? error.message : 'Unknown error'
@@ -211,7 +246,7 @@ export const marketplaceController = {
         success: false,
         error: {
           message: 'Ошибка при создании интеграции с маркетплейсом',
-          code: 'CREATE_MARKETPLACE_INTEGRATION_ERROR'
+          code: 'MARKETPLACE_INTEGRATION_CREATION_ERROR'
         }
       });
     }
@@ -220,7 +255,11 @@ export const marketplaceController = {
   // Обновление интеграции с маркетплейсом
   updateMarketplaceIntegration: async (req: Request, res: Response) => {
     try {
-      if (!req.user) {
+      const userId = (req as any).user?.userId;
+      const { id } = req.params;
+      const { name, apiKey, apiSecret, status } = req.body;
+
+      if (!userId) {
         return res.status(401).json({
           success: false,
           error: {
@@ -230,25 +269,78 @@ export const marketplaceController = {
         });
       }
 
-      const integrationId = req.params['id'];
-      const updateData = req.body;
+      const integration = await (prisma.marketplaceIntegration as any).findFirst({
+        where: {
+          id,
+          userId
+        }
+      });
 
-      logger.info('Marketplace integration update attempt', { 
-        userId: req.user.userId,
-        integrationId,
-        updateData
+      if (!integration) {
+        return res.status(404).json({
+          success: false,
+          error: {
+            message: 'Интеграция не найдена',
+            code: 'INTEGRATION_NOT_FOUND'
+          }
+        });
+      }
+
+      // Если обновляются API ключи, проверяем подключение
+      if (apiKey && apiKey !== integration.apiKey) {
+        const credentials: MarketplaceCredentials = {
+          apiKey,
+          apiSecret: apiSecret || integration.apiSecret || '',
+          accessToken: '',
+          refreshToken: ''
+        };
+
+        const isConnectionValid = await MarketplaceSyncService.testConnection(integration.type, credentials);
+        
+        if (!isConnectionValid) {
+          return res.status(400).json({
+            success: false,
+            error: {
+              message: 'Не удалось подключиться к API маркетплейса. Проверьте правильность ключей.',
+              code: 'INVALID_API_CREDENTIALS'
+            }
+          });
+        }
+      }
+
+      // Обновляем интеграцию
+      const updatedIntegration = await (prisma.marketplaceIntegration as any).update({
+        where: { id },
+        data: {
+          ...(name && { name }),
+          ...(apiKey && { apiKey }),
+          ...(apiSecret !== undefined && { apiSecret }),
+          ...(status && { status: status.toUpperCase() }),
+          updatedAt: new Date()
+        }
+      });
+
+      logger.info('Marketplace integration updated', { 
+        userId,
+        integrationId: id
       });
 
       return res.status(200).json({
         success: true,
         data: {
           integration: {
-            id: integrationId,
-            ...updateData,
-            updatedAt: new Date().toISOString()
+            id: updatedIntegration.id,
+            name: updatedIntegration.name,
+            type: updatedIntegration.type.toLowerCase(),
+            status: updatedIntegration.status.toLowerCase(),
+            apiKey: updatedIntegration.apiKey ? '***hidden***' : null,
+            apiSecret: updatedIntegration.apiSecret ? '***hidden***' : null,
+            createdAt: updatedIntegration.createdAt?.toISOString(),
+            updatedAt: updatedIntegration.updatedAt?.toISOString()
           }
         }
       });
+
     } catch (error) {
       logger.error('Update marketplace integration error', {
         error: error instanceof Error ? error.message : 'Unknown error'
@@ -258,7 +350,7 @@ export const marketplaceController = {
         success: false,
         error: {
           message: 'Ошибка при обновлении интеграции с маркетплейсом',
-          code: 'UPDATE_MARKETPLACE_INTEGRATION_ERROR'
+          code: 'MARKETPLACE_INTEGRATION_UPDATE_ERROR'
         }
       });
     }
@@ -267,7 +359,10 @@ export const marketplaceController = {
   // Удаление интеграции с маркетплейсом
   deleteMarketplaceIntegration: async (req: Request, res: Response) => {
     try {
-      if (!req.user) {
+      const userId = (req as any).user?.userId;
+      const { id } = req.params;
+
+      if (!userId) {
         return res.status(401).json({
           success: false,
           error: {
@@ -277,17 +372,39 @@ export const marketplaceController = {
         });
       }
 
-      const integrationId = req.params['id'];
+      const integration = await (prisma.marketplaceIntegration as any).findFirst({
+        where: {
+          id,
+          userId
+        }
+      });
 
-      logger.info('Marketplace integration deletion attempt', { 
-        userId: req.user.userId,
-        integrationId
+      if (!integration) {
+        return res.status(404).json({
+          success: false,
+          error: {
+            message: 'Интеграция не найдена',
+            code: 'INTEGRATION_NOT_FOUND'
+          }
+        });
+      }
+
+      await (prisma.marketplaceIntegration as any).delete({
+        where: { id }
+      });
+
+      logger.info('Marketplace integration deleted', { 
+        userId,
+        integrationId: id
       });
 
       return res.status(200).json({
         success: true,
-        data: { message: 'Интеграция с маркетплейсом успешно удалена' }
+        data: {
+          message: 'Интеграция успешно удалена'
+        }
       });
+
     } catch (error) {
       logger.error('Delete marketplace integration error', {
         error: error instanceof Error ? error.message : 'Unknown error'
@@ -297,16 +414,19 @@ export const marketplaceController = {
         success: false,
         error: {
           message: 'Ошибка при удалении интеграции с маркетплейсом',
-          code: 'DELETE_MARKETPLACE_INTEGRATION_ERROR'
+          code: 'MARKETPLACE_INTEGRATION_DELETE_ERROR'
         }
       });
     }
   },
 
-  // Тестирование интеграции с маркетплейсом
-  testMarketplaceIntegration: async (req: Request, res: Response) => {
+  // Тестирование подключения к маркетплейсу
+  testMarketplaceConnection: async (req: Request, res: Response) => {
     try {
-      if (!req.user) {
+      const userId = (req as any).user?.userId;
+      const { id } = req.params;
+
+      if (!userId) {
         return res.status(401).json({
           success: false,
           error: {
@@ -316,48 +436,70 @@ export const marketplaceController = {
         });
       }
 
-      const integrationId = req.params['id'];
+      const integration = await (prisma.marketplaceIntegration as any).findFirst({
+        where: {
+          id,
+          userId
+        }
+      });
 
-      logger.info('Marketplace integration test attempt', { 
-        userId: req.user.userId,
-        integrationId
+      if (!integration) {
+        return res.status(404).json({
+          success: false,
+          error: {
+            message: 'Интеграция не найдена',
+            code: 'INTEGRATION_NOT_FOUND'
+          }
+        });
+      }
+
+      const credentials: MarketplaceCredentials = {
+        apiKey: integration.apiKey || '',
+        apiSecret: integration.apiSecret || '',
+        accessToken: '',
+        refreshToken: ''
+      };
+
+      const isConnectionValid = await MarketplaceSyncService.testConnection(integration.type, credentials);
+
+      logger.info('Marketplace connection test', { 
+        userId,
+        integrationId: id,
+        success: isConnectionValid
       });
 
       return res.status(200).json({
         success: true,
         data: {
-          testResult: {
-            status: 'success',
-            message: 'Интеграция работает корректно',
-            details: {
-              apiConnection: 'success',
-              authentication: 'success',
-              permissions: 'success',
-              rateLimits: 'success'
-            },
-            timestamp: new Date().toISOString()
-          }
+          connected: isConnectionValid,
+          message: isConnectionValid 
+            ? 'Подключение успешно' 
+            : 'Не удалось подключиться к API маркетплейса'
         }
       });
+
     } catch (error) {
-      logger.error('Test marketplace integration error', {
+      logger.error('Test marketplace connection error', {
         error: error instanceof Error ? error.message : 'Unknown error'
       });
 
       return res.status(500).json({
         success: false,
         error: {
-          message: 'Ошибка при тестировании интеграции с маркетплейсом',
-          code: 'TEST_MARKETPLACE_INTEGRATION_ERROR'
+          message: 'Ошибка при тестировании подключения к маркетплейсу',
+          code: 'MARKETPLACE_CONNECTION_TEST_ERROR'
         }
       });
     }
   },
 
-  // Синхронизация с маркетплейсом
-  syncMarketplaceIntegration: async (req: Request, res: Response) => {
+  // Синхронизация данных с маркетплейсом
+  syncMarketplaceData: async (req: Request, res: Response) => {
     try {
-      if (!req.user) {
+      const userId = (req as any).user?.userId;
+      const { id } = req.params;
+
+      if (!userId) {
         return res.status(401).json({
           success: false,
           error: {
@@ -367,51 +509,84 @@ export const marketplaceController = {
         });
       }
 
-      const integrationId = req.params['id'];
-      const { type } = req.body; // products, orders, inventory
+      const integration = await (prisma.marketplaceIntegration as any).findFirst({
+        where: {
+          id,
+          userId,
+          status: 'ACTIVE'
+        }
+      });
 
-      logger.info('Marketplace integration sync attempt', { 
-        userId: req.user.userId,
-        integrationId,
-        type
+      if (!integration) {
+        return res.status(404).json({
+          success: false,
+          error: {
+            message: 'Активная интеграция не найдена',
+            code: 'INTEGRATION_NOT_FOUND'
+          }
+        });
+      }
+
+      logger.info('Starting marketplace sync', { 
+        userId,
+        integrationId: id,
+        type: integration.type
+      });
+
+      // Запускаем синхронизацию
+      const results = await MarketplaceSyncService.syncUserMarketplaces(userId);
+      const result = results.find(r => r.success !== undefined) || results[0];
+
+      if (!result) {
+        return res.status(500).json({
+          success: false,
+          error: {
+            message: 'Ошибка при получении результатов синхронизации',
+            code: 'SYNC_RESULT_ERROR'
+          }
+        });
+      }
+
+      logger.info('Marketplace sync completed', { 
+        userId,
+        integrationId: id,
+        result
       });
 
       return res.status(200).json({
         success: true,
         data: {
           syncResult: {
-            status: 'success',
-            message: 'Синхронизация завершена успешно',
-            details: {
-              type: type || 'all',
-              productsSynced: 150,
-              ordersSynced: 25,
-              inventoryUpdated: 145,
-              errors: 0
-            },
-            timestamp: new Date().toISOString()
+            success: result.success,
+            productsUpdated: result.productsUpdated,
+            ordersUpdated: result.ordersUpdated,
+            errors: result.errors,
+            lastSync: result.lastSync.toISOString()
           }
         }
       });
+
     } catch (error) {
-      logger.error('Sync marketplace integration error', {
+      logger.error('Sync marketplace data error', {
         error: error instanceof Error ? error.message : 'Unknown error'
       });
 
       return res.status(500).json({
         success: false,
         error: {
-          message: 'Ошибка при синхронизации с маркетплейсом',
-          code: 'SYNC_MARKETPLACE_INTEGRATION_ERROR'
+          message: 'Ошибка при синхронизации данных с маркетплейсом',
+          code: 'MARKETPLACE_SYNC_ERROR'
         }
       });
     }
   },
 
-  // Получение доступных маркетплейсов
-  getAvailableMarketplaces: async (req: Request, res: Response) => {
+  // Полная синхронизация всех маркетплейсов пользователя
+  syncAllMarketplaces: async (req: Request, res: Response) => {
     try {
-      if (!req.user) {
+      const userId = (req as any).user?.userId;
+
+      if (!userId) {
         return res.status(401).json({
           success: false,
           error: {
@@ -421,65 +596,129 @@ export const marketplaceController = {
         });
       }
 
-      logger.info('Available marketplaces requested', { userId: req.user.userId });
+      logger.info('Starting full marketplace sync', { userId });
+
+      // Запускаем синхронизацию всех маркетплейсов
+      const results = await MarketplaceSyncService.syncUserMarketplaces(userId);
+
+      const totalProductsUpdated = results.reduce((sum, result) => sum + result.productsUpdated, 0);
+      const totalOrdersUpdated = results.reduce((sum, result) => sum + result.ordersUpdated, 0);
+      const allErrors = results.flatMap(result => result.errors);
+      const allSuccessful = results.every(result => result.success);
+
+      logger.info('Full marketplace sync completed', { 
+        userId,
+        totalProductsUpdated,
+        totalOrdersUpdated,
+        errorsCount: allErrors.length
+      });
 
       return res.status(200).json({
         success: true,
         data: {
-          marketplaces: [
-            {
-              id: 'ozon',
-              name: 'Ozon',
-              description: 'Крупнейший российский маркетплейс',
-              logo: 'https://example.com/ozon-logo.png',
-              features: ['products', 'orders', 'inventory', 'analytics'],
-              apiDocs: 'https://docs.ozon.ru/api',
-              status: 'available'
-            },
-            {
-              id: 'wildberries',
-              name: 'Wildberries',
-              description: 'Популярный маркетплейс модной одежды',
-              logo: 'https://example.com/wildberries-logo.png',
-              features: ['products', 'orders', 'inventory'],
-              apiDocs: 'https://docs.wildberries.ru/api',
-              status: 'available'
-            },
-            {
-              id: 'yandex_market',
-              name: 'Яндекс.Маркет',
-              description: 'Маркетплейс от Яндекса',
-              logo: 'https://example.com/yandex-market-logo.png',
-              features: ['products', 'orders'],
-              apiDocs: 'https://yandex.ru/dev/market/',
-              status: 'available'
-            },
-            {
-              id: 'avito',
-              name: 'Avito',
-              description: 'Крупнейшая доска объявлений',
-              logo: 'https://example.com/avito-logo.png',
-              features: ['products'],
-              apiDocs: 'https://docs.avito.ru/api',
-              status: 'coming_soon'
-            }
-          ]
+          syncResults: results.map(result => ({
+            success: result.success,
+            productsUpdated: result.productsUpdated,
+            ordersUpdated: result.ordersUpdated,
+            errors: result.errors,
+            lastSync: result.lastSync.toISOString()
+          })),
+          summary: {
+            totalProductsUpdated,
+            totalOrdersUpdated,
+            totalErrors: allErrors.length,
+            allSuccessful
+          }
         }
       });
+
     } catch (error) {
-      logger.error('Get available marketplaces error', {
+      logger.error('Sync all marketplaces error', {
         error: error instanceof Error ? error.message : 'Unknown error'
       });
 
       return res.status(500).json({
         success: false,
         error: {
-          message: 'Ошибка при получении доступных маркетплейсов',
-          code: 'AVAILABLE_MARKETPLACES_ERROR'
+          message: 'Ошибка при синхронизации всех маркетплейсов',
+          code: 'ALL_MARKETPLACES_SYNC_ERROR'
+        }
+      });
+    }
+  },
+
+  // Получение статистики по маркетплейсам
+  getMarketplaceStats: async (req: Request, res: Response) => {
+    try {
+      const userId = (req as any).user?.userId;
+
+      if (!userId) {
+        return res.status(401).json({
+          success: false,
+          error: {
+            message: 'Пользователь не аутентифицирован',
+            code: 'UNAUTHORIZED'
+          }
+        });
+      }
+
+      // Получаем статистику по товарам
+      const productsStats = await (prisma.product as any).groupBy({
+        by: ['marketplace'],
+        where: { userId },
+        _count: {
+          id: true
+        }
+      });
+
+      // Получаем статистику по заказам
+      const ordersStats = await (prisma.order as any).groupBy({
+        by: ['marketplace'],
+        where: { userId },
+        _count: {
+          id: true
+        },
+        _sum: {
+          totalAmount: true
+        }
+      });
+
+      // Получаем статистику по интеграциям
+      const integrationsStats = await (prisma.marketplaceIntegration as any).groupBy({
+        by: ['status'],
+        where: { userId },
+        _count: {
+          id: true
+        }
+      });
+
+      return res.status(200).json({
+        success: true,
+        data: {
+          stats: {
+            products: productsStats,
+            orders: ordersStats,
+            integrations: integrationsStats,
+            totalProducts: productsStats.reduce((sum: number, stat: any) => sum + stat._count.id, 0),
+            totalOrders: ordersStats.reduce((sum: number, stat: any) => sum + stat._count.id, 0),
+            totalRevenue: ordersStats.reduce((sum: number, stat: any) => sum + (stat._sum.totalAmount || 0), 0),
+            activeIntegrations: integrationsStats.find((stat: any) => stat.status === 'ACTIVE')?._count.id || 0
+          }
+        }
+      });
+
+    } catch (error) {
+      logger.error('Get marketplace stats error', {
+        error: error instanceof Error ? error.message : 'Unknown error'
+      });
+
+      return res.status(500).json({
+        success: false,
+        error: {
+          message: 'Ошибка при получении статистики маркетплейсов',
+          code: 'MARKETPLACE_STATS_ERROR'
         }
       });
     }
   }
 };
-
-export default marketplaceController; 
