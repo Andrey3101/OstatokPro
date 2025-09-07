@@ -1,2 +1,12 @@
-import { Router } from 'express'; import { webhookController } from '../controllers/webhookController'; const router = Router(); router.post('/ozon', webhookController.ozonWebhook); router.post('/wildberries', webhookController.wildberriesWebhook); router.post('/yandex-market', webhookController.yandexMarketWebhook); export default router;
+import { Router } from 'express';
+import { webhookController } from '../controllers/webhookController';
+
+const router = Router();
+
+// Платежные webhook'и
+router.post('/yookassa', webhookController.yookassaWebhook);
+router.post('/tinkoff', webhookController.tinkoffWebhook);
+router.post('/stripe', webhookController.stripeWebhook);
+
+export default router;
 

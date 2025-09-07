@@ -1,6 +1,9 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { useNavigate } from 'react-router-dom';
+import { paymentService, CreatePaymentRequest, CardData } from '../services/paymentService';
+import PaymentMethodSelector from '../components/payment/PaymentMethodSelector';
+import CardInput from '../components/payment/CardInput';
 
 interface SubscriptionPlan {
   id: string;
@@ -15,8 +18,18 @@ const UpgradePage: React.FC = () => {
   const { user } = useAuth();
   const navigate = useNavigate();
   const [selectedPlan, setSelectedPlan] = useState<string>('basic');
+  const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<string>('');
+  const [cardData, setCardData] = useState<CardData>({
+    number: '',
+    expMonth: '',
+    expYear: '',
+    cvv: '',
+    holderName: ''
+  });
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
+  const [paymentStatus, setPaymentStatus] = useState<string>('');
 
   const plans: SubscriptionPlan[] = [
     {
@@ -72,17 +85,80 @@ const UpgradePage: React.FC = () => {
       return;
     }
 
+    if (!selectedPaymentMethod) {
+      setError('Выберите способ оплаты');
+      return;
+    }
+
+    // Проверяем данные карты для методов, требующих их
+    if (['card', 'yookassa', 'tinkoff'].includes(selectedPaymentMethod)) {
+      const isCardValid = paymentService.validateCardNumber(cardData.number) &&
+                         paymentService.validateExpiryDate(cardData.expMonth, cardData.expYear) &&
+                         paymentService.validateCVV(cardData.cvv, paymentService.detectCardBrand(cardData.number)) &&
+                         cardData.holderName.length > 0;
+
+      if (!isCardValid) {
+        setError('Проверьте данные карты');
+        return;
+      }
+    }
+
     setIsLoading(true);
     setError(null);
+    setSuccess(null);
 
     try {
-      // Здесь будет интеграция с платежной системой
-      // Пока что просто симулируем успешную оплату
-      await new Promise(resolve => setTimeout(resolve, 2000));
-      
-      // После успешной оплаты перенаправляем на дашборд
-      navigate('/dashboard');
-    } catch (error) {
+      const paymentRequest: CreatePaymentRequest = {
+        planId: selectedPlan,
+        paymentMethod: selectedPaymentMethod
+      };
+
+      // Добавляем данные карты если нужно
+      if (['card', 'yookassa', 'tinkoff'].includes(selectedPaymentMethod)) {
+        paymentRequest.cardData = {
+          number: cardData.number.replace(/\D/g, ''),
+          expMonth: parseInt(cardData.expMonth),
+          expYear: parseInt(cardData.expYear),
+          cvv: cardData.cvv,
+          holderName: cardData.holderName
+        };
+      }
+
+      const response = await paymentService.createSubscriptionPayment(paymentRequest);
+
+      if (response.success && response.data) {
+        setSuccess('Платеж создан успешно!');
+        setPaymentStatus(response.data.status);
+
+        // Если есть URL для оплаты (ЮKassa, Тинькофф), открываем его
+        if (response.data.paymentUrl) {
+          paymentService.openPaymentPage(response.data.paymentUrl);
+          
+          // Начинаем отслеживание статуса платежа
+          if (response.data.paymentId) {
+            paymentService.pollPaymentStatus(
+              response.data.paymentId,
+              (status) => {
+                setPaymentStatus(status);
+                if (status === 'COMPLETED') {
+                  setSuccess('Платеж успешно завершен! Подписка активирована.');
+                  setTimeout(() => navigate('/dashboard'), 2000);
+                } else if (status === 'FAILED' || status === 'CANCELLED') {
+                  setError('Платеж не был завершен. Попробуйте еще раз.');
+                }
+              }
+            );
+          }
+        } else {
+          // Для Stripe или других методов без URL
+          setSuccess('Платеж обрабатывается...');
+          setTimeout(() => navigate('/dashboard'), 2000);
+        }
+      } else {
+        setError(response.error?.message || 'Ошибка при создании платежа');
+      }
+    } catch (error: any) {
+      console.error('Payment error:', error);
       setError('Произошла ошибка при обработке платежа');
     } finally {
       setIsLoading(false);
@@ -105,6 +181,19 @@ const UpgradePage: React.FC = () => {
           <div className="max-w-3xl mx-auto mb-8">
             <div className="rounded-md bg-red-50 p-4">
               <div className="text-sm text-red-700">{error}</div>
+            </div>
+          </div>
+        )}
+
+        {success && (
+          <div className="max-w-3xl mx-auto mb-8">
+            <div className="rounded-md bg-green-50 p-4">
+              <div className="text-sm text-green-700">{success}</div>
+              {paymentStatus && (
+                <div className="text-xs text-green-600 mt-1">
+                  Статус: {paymentStatus}
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -158,56 +247,62 @@ const UpgradePage: React.FC = () => {
         </div>
 
         {/* Payment Form */}
-        <div className="max-w-2xl mx-auto">
+        <div className="max-w-4xl mx-auto">
           <div className="bg-white rounded-lg shadow-lg p-8">
             <h2 className="text-2xl font-bold text-gray-900 mb-6">Оплата</h2>
             
-            <div className="space-y-6">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+              {/* Выбор метода оплаты */}
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">
-                  Номер карты
-                </label>
-                <input
-                  type="text"
-                  placeholder="1234 5678 9012 3456"
-                  className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                <PaymentMethodSelector
+                  selectedMethod={selectedPaymentMethod}
+                  onMethodChange={setSelectedPaymentMethod}
+                  disabled={isLoading}
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-2">
-                    Срок действия
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="MM/YY"
-                    className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-2">
-                    CVV
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="123"
-                    className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                  />
-                </div>
-              </div>
-
+              {/* Ввод данных карты */}
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">
-                  Имя владельца карты
-                </label>
-                <input
-                  type="text"
-                  placeholder="IVAN IVANOV"
-                  className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                />
-              </div>
+                {['card', 'yookassa', 'tinkoff'].includes(selectedPaymentMethod) && (
+                  <CardInput
+                    onCardDataChange={setCardData}
+                    disabled={isLoading}
+                  />
+                )}
 
+                {selectedPaymentMethod === 'bank_transfer' && (
+                  <div className="space-y-4">
+                    <h3 className="text-lg font-medium text-gray-900">Банковский перевод</h3>
+                    <div className="bg-gray-50 p-4 rounded-lg">
+                      <p className="text-sm text-gray-600 mb-2">
+                        Для оплаты банковским переводом свяжитесь с нами:
+                      </p>
+                      <p className="text-sm font-medium text-gray-900">
+                        Email: billing@ostatokpro.com
+                      </p>
+                      <p className="text-sm font-medium text-gray-900">
+                        Телефон: +7 (800) 123-45-67
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                {!selectedPaymentMethod && (
+                  <div className="text-center py-8">
+                    <div className="text-gray-500">
+                      <svg className="mx-auto h-12 w-12 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1" />
+                      </svg>
+                      <h3 className="mt-2 text-sm font-medium text-gray-900">Выберите способ оплаты</h3>
+                      <p className="mt-1 text-sm text-gray-500">Сначала выберите удобный способ оплаты</p>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Сводка заказа */}
+            <div className="mt-8 border-t pt-6">
               <div className="bg-gray-50 p-4 rounded-md">
                 <div className="flex justify-between items-center">
                   <span className="text-lg font-medium text-gray-900">
@@ -224,13 +319,13 @@ const UpgradePage: React.FC = () => {
 
               <button
                 onClick={handleUpgrade}
-                disabled={isLoading}
-                className="w-full bg-blue-600 hover:bg-blue-700 disabled:bg-gray-400 text-white font-medium py-3 px-4 rounded-md transition-colors"
+                disabled={isLoading || !selectedPaymentMethod}
+                className="w-full mt-6 bg-blue-600 hover:bg-blue-700 disabled:bg-gray-400 text-white font-medium py-3 px-4 rounded-md transition-colors"
               >
                 {isLoading ? 'Обработка платежа...' : 'Оплатить'}
               </button>
 
-              <p className="text-xs text-gray-500 text-center">
+              <p className="text-xs text-gray-500 text-center mt-4">
                 Нажимая "Оплатить", вы соглашаетесь с условиями использования и политикой конфиденциальности
               </p>
             </div>

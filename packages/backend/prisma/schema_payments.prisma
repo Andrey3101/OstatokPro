@@ -1,0 +1,182 @@
+// Дополнительные модели для платежной системы
+// Добавить в основной schema.prisma
+
+enum PaymentStatus {
+  PENDING     // Ожидает оплаты
+  PROCESSING  // Обрабатывается
+  COMPLETED   // Завершен
+  FAILED      // Неудачный
+  CANCELLED   // Отменен
+  REFUNDED    // Возвращен
+}
+
+enum PaymentMethod {
+  CARD        // Банковская карта
+  BANK_TRANSFER // Банковский перевод
+  YOOKASSA    // ЮKassa
+  TINKOFF     // Тинькофф
+  SBERBANK    // Сбербанк
+  PAYPAL      // PayPal
+  STRIPE      // Stripe
+}
+
+enum SubscriptionStatus {
+  ACTIVE      // Активна
+  INACTIVE    // Неактивна
+  EXPIRED     // Истекла
+  CANCELLED   // Отменена
+  SUSPENDED   // Приостановлена
+}
+
+model Payment {
+  id                String        @id @default(cuid())
+  userId            String
+  subscriptionId    String?
+  
+  // Информация о платеже
+  amount            Decimal       // Сумма в копейках
+  currency          String        @default("RUB")
+  description       String?
+  
+  // Статус и метод
+  status            PaymentStatus @default(PENDING)
+  paymentMethod     PaymentMethod
+  
+  // Внешние идентификаторы
+  externalId        String?       // ID в платежной системе
+  transactionId     String?       // ID транзакции
+  receiptUrl        String?       // Ссылка на чек
+  
+  // Данные платежа
+  paymentData       Json?         // Дополнительные данные
+  metadata          Json?         // Метаданные
+  
+  // Даты
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+  paidAt            DateTime?
+  expiresAt         DateTime?
+  
+  // Связи
+  user              User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  subscription      Subscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+  
+  @@map("payments")
+}
+
+model Subscription {
+  id                String              @id @default(cuid())
+  userId            String
+  
+  // Информация о подписке
+  planId            String              // basic, pro, enterprise
+  planName          String
+  status            SubscriptionStatus  @default(INACTIVE)
+  
+  // Период действия
+  startDate         DateTime
+  endDate           DateTime?
+  trialEndDate      DateTime?
+  
+  // Стоимость
+  amount            Decimal             // Сумма в копейках
+  currency          String              @default("RUB")
+  billingCycle      String              @default("monthly") // monthly, yearly
+  
+  // Автопродление
+  autoRenewal       Boolean             @default(true)
+  nextBillingDate   DateTime?
+  
+  // Лимиты тарифа
+  maxProducts       Int?
+  maxUsers          Int?
+  maxWarehouses     Int?
+  storageLimitGb    Int?
+  
+  // Возможности
+  features          String[]            // Список доступных функций
+  
+  // Системные поля
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+  cancelledAt       DateTime?
+  
+  // Связи
+  user              User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  payments          Payment[]
+  
+  @@map("subscriptions")
+}
+
+model PaymentMethod {
+  id                String        @id @default(cuid())
+  userId            String
+  
+  // Информация о методе
+  type              PaymentMethod
+  isDefault         Boolean       @default(false)
+  
+  // Данные карты (зашифрованы)
+  cardLast4         String?       // Последние 4 цифры
+  cardBrand         String?       // Visa, MasterCard, etc.
+  cardExpMonth      Int?
+  cardExpYear       Int?
+  
+  // Внешние идентификаторы
+  externalId        String?       // ID в платежной системе
+  token             String?       // Токен для повторных платежей
+  
+  // Статус
+  isActive          Boolean       @default(true)
+  
+  // Даты
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+  
+  // Связи
+  user              User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@map("payment_methods")
+}
+
+model Invoice {
+  id                String        @id @default(cuid())
+  userId            String
+  subscriptionId    String?
+  paymentId         String?
+  
+  // Информация о счете
+  number            String        @unique // Номер счета
+  amount            Decimal       // Сумма в копейках
+  currency          String        @default("RUB")
+  description       String?
+  
+  // Статус
+  status            String        @default("draft") // draft, sent, paid, overdue, cancelled
+  
+  // Даты
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+  dueDate           DateTime?
+  paidAt            DateTime?
+  
+  // Связи
+  user              User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  subscription      Subscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+  payment           Payment?      @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+  
+  @@map("invoices")
+}
+
+// Обновляем модель User для добавления связей
+model User {
+  // ... существующие поля ...
+  
+  // Новые связи для платежей
+  payments          Payment[]
+  subscriptions     Subscription[]
+  paymentMethods    PaymentMethod[]
+  invoices          Invoice[]
+  
+  // ... остальные поля ...
+}

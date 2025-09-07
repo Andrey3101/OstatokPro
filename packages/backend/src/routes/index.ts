@@ -20,6 +20,7 @@ import telegramNotificationRoutes from './telegramNotifications';
 import notificationRoutes from './notification';
 import subscriptionRoutes from './subscription';
 import exportRoutes from './export';
+import paymentRoutes from './payments';
 // Добавляем новые маршруты
 import employeeRoutes from './employee';
 import webhookRoutes from './webhook';
@@ -54,6 +55,7 @@ router.use('/telegram', telegramRoutes);
 router.use('/system', systemRoutes);
 router.use('/telegram-notifications', telegramNotificationRoutes);
 router.use('/export', exportRoutes);
+router.use('/payments', paymentRoutes);
 // Добавляем новые маршруты
 router.use('/employees', employeeRoutes);
 router.use('/webhooks', webhookRoutes);
