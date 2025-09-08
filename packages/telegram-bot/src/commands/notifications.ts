@@ -105,8 +105,8 @@ async function linkNotifications(ctx: Context): Promise<void> {
 
     const response = await apiService.createLinkRequest();
 
-    if (response.success) {
-      const linkToken = response.linkToken;
+    if (response.success && response.data) {
+      const linkToken = response.data.linkToken;
       
       await ctx.reply(`
 ✅ Запрос на подключение создан!

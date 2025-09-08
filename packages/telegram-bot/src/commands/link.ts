@@ -232,7 +232,7 @@ async function linkByCode(ctx: Context, args: string[]): Promise<void> {
       telegramId: telegramId
     });
 
-    if (response.success) {
+    if (response.success && response.data) {
       const user: User = response.data.user;
       
       await ctx.reply(`
@@ -276,7 +276,7 @@ async function linkByToken(ctx: Context, args: string[]): Promise<void> {
       telegramId: telegramId
     });
 
-    if (response.success) {
+    if (response.success && response.data) {
       const user: User = response.data.user;
       
       await ctx.reply(`
@@ -368,7 +368,7 @@ async function refreshToken(ctx: Context): Promise<void> {
       telegramId: telegramId
     });
 
-    if (response.success) {
+    if (response.success && response.data) {
       await ctx.reply(`
 ✅ Токен обновлен!
 
@@ -443,9 +443,8 @@ async function showLinkStatus(ctx: Context): Promise<void> {
 function getRoleLabel(role: UserRole): string {
   const roleLabels: Record<UserRole, string> = {
     [UserRole.ADMIN]: 'Администратор',
-    [UserRole.MANAGER]: 'Менеджер',
-    [UserRole.OPERATOR]: 'Оператор',
-    [UserRole.VIEWER]: 'Наблюдатель'
+    [UserRole.MODERATOR]: 'Модератор',
+    [UserRole.USER]: 'Пользователь'
   };
   return roleLabels[role] || role;
 }
@@ -455,7 +454,7 @@ function getStatusLabel(status: UserStatus): string {
     [UserStatus.ACTIVE]: 'Активен',
     [UserStatus.INACTIVE]: 'Неактивен',
     [UserStatus.SUSPENDED]: 'Приостановлен',
-    [UserStatus.DELETED]: 'Удалён'
+    [UserStatus.PENDING_VERIFICATION]: 'Ожидает подтверждения',
   };
   return statusLabels[status] || status;
 }
@@ -465,7 +464,7 @@ function getAuthTypeLabel(authType: AuthType): string {
     [AuthType.EMAIL]: 'Email',
     [AuthType.TELEGRAM]: 'Telegram',
     [AuthType.GOOGLE]: 'Google',
-    [AuthType.GITHUB]: 'GitHub'
+    //[AuthType.GITHUB]: 'GitHub'
   };
   return authTypeLabels[authType] || authType;
 }

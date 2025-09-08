@@ -9,6 +9,11 @@ import { startCommands } from './commands';
 import { startHandlers } from './handlers';
 import { startScheduler, stopScheduler } from './services/scheduler';
 import { startNotifications, stopNotifications } from './services/notifications';
+import { analyticsCommand } from './commands/analytics';
+import { ordersCommand } from './commands/orders';
+import { inventoryCommand } from './commands/inventory';
+import { statusCommand } from './commands/status';
+import { syncCommand } from './commands/sync';
 
 // Загрузка переменных окружения
 dotenv.config();
@@ -246,7 +251,7 @@ bot.on(message('text'), async (ctx) => {
 // Обработка callback запросов
 bot.on('callback_query', async (ctx) => {
   try {
-    const callbackData = ctx.callbackQuery.data;
+    const callbackData = 'data' in ctx.callbackQuery ? ctx.callbackQuery.data : undefined;
     
     if (!callbackData) {
       await ctx.answerCbQuery('Неверные данные');

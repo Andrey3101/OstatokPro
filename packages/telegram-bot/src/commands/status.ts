@@ -2,12 +2,9 @@ import { Context } from 'telegraf';
 import { apiService } from '../services/apiClient';
 import { UserService } from '../services/userService';
 import { logger } from '../utils/logger';
-import { 
-  SystemStatus,
-  ServiceStatus,
-  HealthStatus,
-  PerformanceMetric 
-} from '@ostatokpro/shared';
+// Local lightweight types to avoid external dependency
+type HealthStatus = 'HEALTHY' | 'DEGRADED' | 'UNHEALTHY' | 'UNKNOWN';
+type ServiceStatus = 'UP' | 'DOWN' | 'DEGRADED' | 'MAINTENANCE' | 'UNKNOWN';
 
 export async function statusCommand(ctx: Context): Promise<void> {
   try {
@@ -27,8 +24,8 @@ export async function statusCommand(ctx: Context): Promise<void> {
       return;
     }
 
-    const message = (ctx.message as unknown)?.text || '';
-    const args = message.split(' ').slice(1);
+    const text = ctx.message && 'text' in ctx.message ? ctx.message.text : '';
+    const args = text.split(' ').slice(1);
     
     if (args.length > 0) {
       const action = args[0];
@@ -52,7 +49,7 @@ async function showSystemStatus(ctx: Context): Promise<void> {
       return;
     }
 
-    const systemStatus: SystemStatus = response.data;
+    const systemStatus: any = response.data;
     
     const statusMessage = `
 📊 Статус системы:
@@ -180,7 +177,7 @@ async function showPerformanceMetrics(ctx: Context): Promise<void> {
       return;
     }
 
-    const metrics: PerformanceMetric[] = response.data;
+    const metrics: any[] = response.data;
     
     const metricsMessage = `
 📈 Метрики производительности:
@@ -409,21 +406,21 @@ ${index + 1}. ${error.type}
 // Helper functions
 function getHealthStatusLabel(status: HealthStatus): string {
   const statusLabels: Record<HealthStatus, string> = {
-    [HealthStatus.HEALTHY]: '🟢 Здоров',
-    [HealthStatus.DEGRADED]: '🟡 Деградирован',
-    [HealthStatus.UNHEALTHY]: '🔴 Не здоров',
-    [HealthStatus.UNKNOWN]: '⚪ Неизвестен'
+    HEALTHY: '🟢 Здоров',
+    DEGRADED: '🟡 Деградирован',
+    UNHEALTHY: '🔴 Не здоров',
+    UNKNOWN: '⚪ Неизвестен'
   };
-  return statusLabels[status] || status;
+  return statusLabels[status] ?? status;
 }
 
 function getServiceStatusLabel(status: ServiceStatus): string {
   const statusLabels: Record<ServiceStatus, string> = {
-    [ServiceStatus.UP]: '🟢 Работает',
-    [ServiceStatus.DOWN]: '🔴 Не работает',
-    [ServiceStatus.DEGRADED]: '🟡 Деградирован',
-    [ServiceStatus.MAINTENANCE]: '🔧 Обслуживание',
-    [ServiceStatus.UNKNOWN]: '⚪ Неизвестен'
+    UP: '🟢 Работает',
+    DOWN: '🔴 Не работает',
+    DEGRADED: '🟡 Деградирован',
+    MAINTENANCE: '🔧 Обслуживание',
+    UNKNOWN: '⚪ Неизвестен'
   };
-  return statusLabels[status] || status;
-} 
+  return statusLabels[status] ?? status;
+}

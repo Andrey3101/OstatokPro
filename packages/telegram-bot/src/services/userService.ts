@@ -1,5 +1,6 @@
 import { logger } from '../utils/logger';
 import { apiService } from './apiClient';
+import { BotUser } from '../types';
 // import { User } from '@ostatokpro/shared'; // Удаляем неиспользуемый импорт
 
 // Мок Redis клиента для демонстрации
@@ -17,28 +18,18 @@ const redis = {
   exists: async (key: string): Promise<boolean> => {
     logger.info(`Redis EXISTS: ${key}`);
     return false; // Мок возвращает false
+  },
+  // helper for setex used below
+  setex: async (key: string, ttl: number, value: string): Promise<void> => {
+    logger.info(`Redis SETEX: ${key} = ${value}, TTL: ${ttl}`);
+  },
+  keys: async (pattern: string): Promise<string[]> => {
+    logger.info(`Redis KEYS: ${pattern}`);
+    return [];
   }
 };
 
-// Интерфейс для пользователя бота
-export interface BotUser {
-  telegramId: string;
-  userId?: string;
-  email?: string;
-  firstName?: string;
-  lastName?: string;
-  username?: string;
-  isAuthenticated: boolean;
-  lastActivity: string;
-  preferences: {
-    notifications: boolean;
-    lowStockThreshold: number;
-    reportFrequency: 'daily' | 'weekly' | 'monthly';
-    language: 'ru' | 'en';
-  };
-  createdAt: string;
-  updatedAt: string;
-}
+// Тип BotUser импортируется из ../types
 
 // Ключи для Redis
 const USER_KEY_PREFIX = 'bot:user:';
@@ -70,7 +61,9 @@ export class UserService {
           notifications: true,
           lowStockThreshold: 10,
           reportFrequency: 'daily',
-          language: 'ru'
+          language: 'ru',
+          timezone: 'Europe/Moscow',
+          currency: 'RUB'
         },
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString()
@@ -90,12 +83,28 @@ export class UserService {
   static async createOrUpdateUser(telegramId: string, userData: Partial<BotUser>): Promise<BotUser> {
     try {
       const existingUser = await this.getUser(telegramId);
+      const now = new Date().toISOString();
+      const baseUser: BotUser = existingUser ?? {
+        telegramId,
+        isAuthenticated: false,
+        lastActivity: now,
+        preferences: {
+          notifications: true,
+          lowStockThreshold: 10,
+          reportFrequency: 'daily',
+          language: 'ru',
+          timezone: 'Europe/Moscow',
+          currency: 'RUB'
+        },
+        createdAt: now,
+        updatedAt: now
+      };
       const updatedUser: BotUser = {
-        ...existingUser,
+        ...baseUser,
         ...userData,
         telegramId,
-        updatedAt: new Date().toISOString(),
-        lastActivity: new Date().toISOString()
+        updatedAt: now,
+        lastActivity: now
       };
 
       const key = `${USER_KEY_PREFIX}${telegramId}`;
@@ -112,15 +121,17 @@ export class UserService {
   static async authenticateUser(telegramId: string, email: string): Promise<boolean> {
     try {
       // Проверяем, существует ли пользователь в основной системе
-      const response = await apiService.getUserByTelegramId(telegramId);
+      // В текущем API нет метода getUserByTelegramId, используем getCurrentUser как фолбэк
+      const response = await apiService.getCurrentUser();
       
       if (response.success && response.data) {
         // Пользователь найден, обновляем данные
+        const u = response.data.user;
         await this.createOrUpdateUser(telegramId, {
-          userId: response.data.id,
-          email: response.data.email,
-          firstName: response.data.firstName,
-          lastName: response.data.lastName,
+          userId: u.id,
+          email: u.email,
+          firstName: u.firstName,
+          lastName: u.lastName,
           isAuthenticated: true
         });
         
@@ -240,7 +251,9 @@ export class UserService {
       const tokenKey = `${USER_TOKEN_PREFIX}${telegramId}`;
       const sessionKey = `${USER_SESSION_PREFIX}${telegramId}`;
       
-      await redis.del(userKey, tokenKey, sessionKey);
+      await redis.del(userKey);
+      await redis.del(tokenKey);
+      await redis.del(sessionKey);
       
       logger.info(`User ${telegramId} deleted`);
       return true;

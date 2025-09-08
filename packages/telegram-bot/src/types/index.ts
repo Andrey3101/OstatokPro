@@ -4,6 +4,8 @@ import { Context } from 'telegraf';
 export interface ExtendedContext extends Context {
   user?: BotUser;
   session?: UserSession;
+  startTime?: number;
+  requestId?: string;
 }
 
 export interface BotUser {

@@ -1,20 +1,6 @@
 ﻿import axios, { AxiosInstance, AxiosRequestConfig, AxiosResponse, AxiosError } from 'axios';
 import { logger } from '../utils/logger';
-import { 
-  User, 
-  Product, 
-  Inventory, 
-  Warehouse, 
-  Order, 
-  OrderItem,
-  Customer,
-  ApiResponse,
-  PaginatedResponse,
-  SystemStatus,
-  PerformanceMetric,
-  SyncResult,
-  StartSyncRequest
-} from '@ostatokpro/shared';
+import { ApiResponse } from '../types';
 
 // Создаем экземпляр axios
 const apiClient: AxiosInstance = axios.create({
@@ -56,7 +42,7 @@ apiClient.interceptors.response.use(
 // Сервис для работы с API
 export const apiService = {
   // Аутентификация
-  async authenticateUser(telegramId: string, email: string): Promise<ApiResponse<{ user: User; token: string }>> {
+  async authenticateUser(telegramId: string, email: string): Promise<ApiResponse<{ user: any; token: string }>> {
     try {
       const response = await apiClient.post('/auth/telegram', {
         telegramId,
@@ -70,7 +56,7 @@ export const apiService = {
   },
 
   // Пользователи
-  async getCurrentUser(): Promise<ApiResponse<{ user: User }>> {
+  async getCurrentUser(): Promise<ApiResponse<{ user: any }>> {
     try {
       const response = await apiClient.get('/users/me');
       return response.data;
@@ -81,7 +67,7 @@ export const apiService = {
   },
 
   // Продукты
-  async getProducts(params?: any): Promise<ApiResponse<Product[]>> {
+  async getProducts(params?: any): Promise<ApiResponse<any[]>> {
     try {
       const response = await apiClient.get('/products', { params });
       return response.data;
@@ -91,7 +77,7 @@ export const apiService = {
     }
   },
 
-  async getProduct(id: string): Promise<ApiResponse<Product>> {
+  async getProduct(id: string): Promise<ApiResponse<any>> {
     try {
       const response = await apiClient.get(`/products/${id}`);
       return response.data;
@@ -101,8 +87,19 @@ export const apiService = {
     }
   },
 
+  async getProductBySku(sku: string): Promise<ApiResponse<any | null>> {
+    try {
+      const list = await this.getProducts({ sku });
+      const product = Array.isArray(list.data) ? list.data.find((p: any) => p.sku === sku) : undefined;
+      return { success: true, data: product ?? null } as ApiResponse<any | null>;
+    } catch (error) {
+      logger.error('Error getting product by SKU:', error);
+      throw error;
+    }
+  },
+
   // Заказы
-  async getOrders(params?: any): Promise<ApiResponse<Order[]>> {
+  async getOrders(params?: any): Promise<ApiResponse<any[]>> {
     try {
       const response = await apiClient.get('/orders', { params });
       return response.data;
@@ -112,7 +109,7 @@ export const apiService = {
     }
   },
 
-  async getOrder(id: string): Promise<ApiResponse<Order>> {
+  async getOrder(id: string): Promise<ApiResponse<any>> {
     try {
       const response = await apiClient.get(`/orders/${id}`);
       return response.data;
@@ -123,7 +120,7 @@ export const apiService = {
   },
 
   // Инвентарь
-  async getInventory(params?: any): Promise<ApiResponse<Inventory[]>> {
+  async getInventory(params?: any): Promise<ApiResponse<any[]>> {
     try {
       const response = await apiClient.get('/inventory', { params });
       return response.data;
@@ -133,8 +130,18 @@ export const apiService = {
     }
   },
 
+  async getProductInventory(productId: string): Promise<ApiResponse<any[]>> {
+    try {
+      const response = await this.getInventory({ productId });
+      return response;
+    } catch (error) {
+      logger.error('Error getting product inventory:', error);
+      throw error;
+    }
+  },
+
   // Склады
-  async getWarehouses(): Promise<ApiResponse<Warehouse[]>> {
+  async getWarehouses(): Promise<ApiResponse<any[]>> {
     try {
       const response = await apiClient.get('/warehouses');
       return response.data;
@@ -145,7 +152,7 @@ export const apiService = {
   },
 
   // Клиенты
-  async getCustomers(params?: any): Promise<ApiResponse<Customer[]>> {
+  async getCustomers(params?: any): Promise<ApiResponse<any[]>> {
     try {
       const response = await apiClient.get('/customers', { params });
       return response.data;
@@ -197,7 +204,7 @@ export const apiService = {
   },
 
   // Системный статус
-  async getSystemHealth(): Promise<ApiResponse<SystemStatus>> {
+  async getSystemHealth(): Promise<ApiResponse<any>> {
     try {
       const response = await apiClient.get('/system/health');
       return response.data;
@@ -217,7 +224,7 @@ export const apiService = {
     }
   },
 
-  async getPerformanceMetrics(): Promise<ApiResponse<PerformanceMetric[]>> {
+  async getPerformanceMetrics(): Promise<ApiResponse<any[]>> {
     try {
       const response = await apiClient.get('/system/performance');
       return response.data;
@@ -278,7 +285,7 @@ export const apiService = {
     }
   },
 
-  async startSync(request: StartSyncRequest): Promise<ApiResponse<SyncResult>> {
+  async startSync(request: any): Promise<ApiResponse<any>> {
     try {
       const response = await apiClient.post('/system/sync/start', request);
       return response.data;
@@ -298,7 +305,7 @@ export const apiService = {
     }
   },
 
-  async forceSync(request: StartSyncRequest): Promise<ApiResponse<SyncResult>> {
+  async forceSync(request: any): Promise<ApiResponse<any>> {
     try {
       const response = await apiClient.post('/system/sync/force', request);
       return response.data;
@@ -461,7 +468,7 @@ export const apiService = {
     }
   },
 
-  async verifyLinkCode(data: { code: string; telegramId: string }): Promise<ApiResponse<{ user: User }>> {
+  async verifyLinkCode(data: { code: string; telegramId: string }): Promise<ApiResponse<{ user: any }>> {
     try {
       const response = await apiClient.post('/auth/verify-link-code', data);
       return response.data;
@@ -471,7 +478,7 @@ export const apiService = {
     }
   },
 
-  async linkByToken(data: { token: string; telegramId: string }): Promise<ApiResponse<{ user: User }>> {
+  async linkByToken(data: { token: string; telegramId: string }): Promise<ApiResponse<{ user: any }>> {
     try {
       const response = await apiClient.post('/auth/link-by-token', data);
       return response.data;

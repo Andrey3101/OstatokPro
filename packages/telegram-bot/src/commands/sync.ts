@@ -4,6 +4,11 @@ import { UserService } from '../services/userService';
 import { logger } from '../utils/logger';
 // import { Marketplace } from '@ostatokpro/shared'; // Удаляем неиспользуемый импорт
 
+// Local lightweight types to avoid external dependency
+type SyncType = 'full' | 'incremental' | 'products' | 'orders' | 'inventory';
+type SyncStatus = 'PENDING' | 'RUNNING' | 'COMPLETED' | 'FAILED' | 'CANCELLED';
+type MarketplaceStatus = 'ACTIVE' | 'INACTIVE' | 'ERROR' | 'SYNCING';
+
 export async function syncCommand(ctx: Context): Promise<void> {
   try {
     const telegramId = ctx.from?.id.toString();
@@ -22,7 +27,7 @@ export async function syncCommand(ctx: Context): Promise<void> {
       return;
     }
 
-    const message = (ctx.message as unknown)?.text || '';
+    const message = (ctx.message && 'text' in ctx.message) ? ctx.message.text as string : '';
     const args = message.split(' ').slice(1);
     
     if (args.length > 0) {
@@ -132,7 +137,7 @@ async function startSync(ctx: Context, args: string[]): Promise<void> {
       return;
     }
 
-    const syncResult: SyncResult = response.data;
+    const syncResult: any = response.data;
     
     const startMessage = `
 🚀 Синхронизация запущена:
@@ -177,14 +182,14 @@ async function stopSync(ctx: Context): Promise<void> {
 
 async function showDetailedStatus(ctx: Context): Promise<void> {
   try {
-    const response = await apiService.getDetailedSyncStatus();
+    const response = await apiService.getSyncStatus();
     
     if (!response.success || !response.data) {
       await ctx.reply('❌ Не удалось получить детальный статус');
       return;
     }
 
-    const detailedStatus = response.data;
+    const detailedStatus: any = response.data;
     
     const detailedMessage = `
 📊 Детальный статус синхронизации:
@@ -333,32 +338,32 @@ ${schedule.marketplaces.map(mp => `
 // Helper functions
 function getSyncStatusLabel(status: SyncStatus): string {
   const statusLabels: Record<SyncStatus, string> = {
-    [SyncStatus.PENDING]: '⏳ Ожидает',
-    [SyncStatus.RUNNING]: '🔄 Выполняется',
-    [SyncStatus.COMPLETED]: '✅ Завершена',
-    [SyncStatus.FAILED]: '❌ Ошибка',
-    [SyncStatus.CANCELLED]: '⏹️ Отменена'
+    PENDING: '⏳ Ожидает',
+    RUNNING: '🔄 Выполняется',
+    COMPLETED: '✅ Завершена',
+    FAILED: '❌ Ошибка',
+    CANCELLED: '⏹️ Отменена'
   };
-  return statusLabels[status] || status;
+  return statusLabels[status] ?? status;
 }
 
 function getSyncTypeLabel(type: SyncType): string {
   const typeLabels: Record<SyncType, string> = {
-    [SyncType.FULL]: 'Полная',
-    [SyncType.INCREMENTAL]: 'Инкрементальная',
-    [SyncType.PRODUCTS]: 'Товары',
-    [SyncType.ORDERS]: 'Заказы',
-    [SyncType.INVENTORY]: 'Остатки'
+    full: 'Полная',
+    incremental: 'Инкрементальная',
+    products: 'Товары',
+    orders: 'Заказы',
+    inventory: 'Остатки'
   };
-  return typeLabels[type] || type;
+  return typeLabels[type] ?? type;
 }
 
 function getMarketplaceStatusLabel(status: MarketplaceStatus): string {
   const statusLabels: Record<MarketplaceStatus, string> = {
-    [MarketplaceStatus.ACTIVE]: '✅ Активен',
-    [MarketplaceStatus.INACTIVE]: '❌ Неактивен',
-    [MarketplaceStatus.ERROR]: '⚠️ Ошибка',
-    [MarketplaceStatus.SYNCING]: '🔄 Синхронизация'
+    ACTIVE: '✅ Активен',
+    INACTIVE: '❌ Неактивен',
+    ERROR: '⚠️ Ошибка',
+    SYNCING: '🔄 Синхронизация'
   };
-  return statusLabels[status] || status;
-} 
+  return statusLabels[status] ?? status;
+}

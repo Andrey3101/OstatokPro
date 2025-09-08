@@ -114,9 +114,10 @@ export class SecurityMiddleware {
 
     // Middleware для обработки ошибок
     bot.catch(async (error, ctx) => {
+      const err = error as { message?: string; stack?: string };
       logger.error('Unhandled error', {
-        error: error.message,
-        stack: error.stack,
+        error: err.message,
+        stack: err.stack,
         telegramId: ctx.from?.id,
         updateType: ctx.updateType
       });

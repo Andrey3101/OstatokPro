@@ -22,14 +22,14 @@ export async function profileCommand(ctx: Context): Promise<void> {
       return;
     }
 
-    const message = (ctx.message as unknown)?.text || '';
-    const args = message.split(' ').slice(1);
+    const text = ctx.message && 'text' in ctx.message ? ctx.message.text : '';
+    const args = text.split(' ').slice(1);
     
     if (args.length > 0) {
       const action = args[0];
       await handleProfileAction(ctx, action, args.slice(1));
     } else {
-      await showUserProfile(ctx);
+      await showProfile(ctx);
     }
     
   } catch (error) {
@@ -221,9 +221,8 @@ async function showUserStats(ctx: Context): Promise<void> {
 function getRoleLabel(role: UserRole): string {
   const roleLabels: Record<UserRole, string> = {
     [UserRole.ADMIN]: 'Администратор',
-    [UserRole.MANAGER]: 'Менеджер',
-    [UserRole.OPERATOR]: 'Оператор',
-    [UserRole.VIEWER]: 'Наблюдатель'
+    [UserRole.MODERATOR]: 'Модератор',
+    [UserRole.USER]: 'Пользователь'
   };
   return roleLabels[role] || role;
 }
@@ -233,7 +232,7 @@ function getStatusLabel(status: UserStatus): string {
     [UserStatus.ACTIVE]: 'Активен',
     [UserStatus.INACTIVE]: 'Неактивен',
     [UserStatus.SUSPENDED]: 'Приостановлен',
-    [UserStatus.DELETED]: 'Удалён'
+    [UserStatus.PENDING_VERIFICATION]: 'Ожидает подтверждения',
   };
   return statusLabels[status] || status;
 }
@@ -243,7 +242,7 @@ function getAuthTypeLabel(authType: AuthType): string {
     [AuthType.EMAIL]: 'Email',
     [AuthType.TELEGRAM]: 'Telegram',
     [AuthType.GOOGLE]: 'Google',
-    [AuthType.GITHUB]: 'GitHub'
+    //[AuthType.GITHUB]: 'GitHub'
   };
   return authTypeLabels[authType] || authType;
 }

@@ -126,7 +126,7 @@ export function startCommands(bot: Telegraf<Context>): void {
   // Обработка callback запросов
   bot.on('callback_query', async (ctx) => {
     try {
-      const callbackData = ctx.callbackQuery.data;
+      const callbackData = 'data' in ctx.callbackQuery ? ctx.callbackQuery.data : undefined;
       
       if (!callbackData) {
         await ctx.answerCbQuery('Неверные данные');

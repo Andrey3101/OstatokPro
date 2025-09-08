@@ -23,8 +23,8 @@ export async function ordersCommand(ctx: Context): Promise<void> {
       return;
     }
 
-    const message = (ctx.message as unknown)?.text || '';
-    const args = message.split(' ').slice(1);
+    const text = ctx.message && 'text' in ctx.message ? ctx.message.text : '';
+    const args = text.split(' ').slice(1);
     
     if (args.length > 0) {
       const status = args[0];
