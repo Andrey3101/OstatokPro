@@ -52,7 +52,7 @@
     "passport-jwt": "^4.0.1",
     "passport-telegram": "^1.0.0",
     "pdf-lib": "^1.17.1",
-    "puppeteer": "^22.0.0",
+    "puppeteer": "^23.0.0",
     "redis": "^4.6.11",
     "sharp": "^0.33.1",
     "stripe": "^14.7.0",
@@ -61,8 +61,9 @@
     "telegraf": "^4.15.6",
     "uuid": "^9.0.1",
     "winston": "^3.11.0",
+    "wrap-ansi": "^9.0.2",
     "xlsx": "^0.18.5",
-    "yookassa": "^2.1.0"
+    "yookassa": "^0.1.1"
   },
   "devDependencies": {
     "@types/bcryptjs": "^2.4.6",

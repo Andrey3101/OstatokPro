@@ -2,6 +2,7 @@
 import { Link, useLocation } from "react-router-dom";
 import { useAuth } from "../../contexts/AuthContext";
 import CompanySwitcher from "../common/CompanySwitcher";
+import ThemeToggle from "../common/ThemeToggle";
 import {
   HomeIcon,
   CubeIcon,
@@ -53,32 +54,29 @@ const Navbar: React.FC = () => {
   }
 
   return (
-    <nav className="bg-white shadow-lg fixed top-0 left-0 right-0 z-50">
+    <nav className="bg-white/80 dark:bg-gray-900/80 backdrop-blur-md shadow-lg border-b border-gray-200/50 dark:border-gray-700/50 fixed top-0 left-0 right-0 z-50">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex justify-between h-16">
           {/* Logo and main navigation */}
           <div className="flex">
             <div className="flex-shrink-0 flex items-center">
-              <Link to="/" className="text-xl font-bold text-gray-900">
+              <Link to="/" className="text-xl font-bold bg-gradient-to-r from-blue-600 to-indigo-600 bg-clip-text text-transparent">
                 OstatokPro
               </Link>
             </div>
             
             {/* Desktop navigation */}
-            <div className="hidden md:ml-6 md:flex md:space-x-8">
+            <div className="hidden md:ml-6 md:flex md:space-x-2">
               {navigation.map((item) => {
                 const Icon = item.icon;
+                const isActive = location.pathname === item.href;
                 return (
                   <Link
                     key={item.name}
                     to={item.href}
-                    className={`inline-flex items-center px-1 pt-1 border-b-2 text-sm font-medium ${
-                      location.pathname === item.href
-                        ? "border-blue-500 text-gray-900"
-                        : "border-transparent text-gray-500 hover:border-gray-300 hover:text-gray-700"
-                    }`}
+                    className={`nav-link ${isActive ? 'nav-link-active' : ''}`}
                   >
-                    <Icon className="h-5 w-5 mr-1" />
+                    <Icon className="h-5 w-5 mr-2" />
                     {item.name}
                   </Link>
                 );
@@ -88,18 +86,21 @@ const Navbar: React.FC = () => {
 
           {/* Right side - user menu and company switcher */}
           <div className="flex items-center space-x-4">
+            {/* Theme Toggle */}
+            <ThemeToggle />
+            
             {/* Company Switcher */}
             <div className="relative">
               <button
                 onClick={() => setIsCompanySwitcherOpen(!isCompanySwitcherOpen)}
-                className="p-2 text-gray-400 hover:text-gray-500 focus:outline-none focus:text-gray-500"
+                className="p-2 text-gray-400 hover:text-gray-500 focus:outline-none focus:text-gray-500 transition-colors"
                 title="Переключить компанию"
               >
                 <BuildingOfficeIcon className="h-5 w-5" />
               </button>
               
               {isCompanySwitcherOpen && (
-                <div className="absolute right-0 mt-2 w-80 bg-white rounded-md shadow-lg ring-1 ring-black ring-opacity-5 z-50">
+                <div className="absolute right-0 mt-2 w-80 modern-card z-50">
                   <CompanySwitcher />
                 </div>
               )}
