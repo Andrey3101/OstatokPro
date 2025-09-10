@@ -155,7 +155,7 @@ export const marketplaceController = {
   createMarketplaceIntegration: async (req: Request, res: Response) => {
     try {
       const userId = (req as any).user?.userId;
-      const { name, type, apiKey, apiSecret } = req.body;
+      const { name, type, apiKey, apiSecret, campaignId } = req.body;
 
       if (!userId) {
         return res.status(401).json({
@@ -173,6 +173,17 @@ export const marketplaceController = {
           error: {
             message: 'Необходимо указать название, тип и API ключ',
             code: 'MISSING_REQUIRED_FIELDS'
+          }
+        });
+      }
+
+      // Для Яндекс.Маркет требуется campaign ID
+      if (type.toUpperCase() === 'YANDEX_MARKET' && !campaignId) {
+        return res.status(400).json({
+          success: false,
+          error: {
+            message: 'Для Яндекс.Маркет необходимо указать Campaign ID',
+            code: 'MISSING_CAMPAIGN_ID'
           }
         });
       }
@@ -211,6 +222,7 @@ export const marketplaceController = {
           type: type.toUpperCase(),
           apiKey,
           apiSecret: apiSecret || null,
+          campaignId: campaignId || null,
           status: 'ACTIVE',
           createdAt: new Date(),
           updatedAt: new Date()
@@ -534,7 +546,20 @@ export const marketplaceController = {
       });
 
       // Запускаем синхронизацию
-      const results = await MarketplaceSyncService.syncUserMarketplaces(userId);
+      let results;
+      if (integration.type === 'YANDEX_MARKET' && integration.campaignId) {
+        // Для Яндекс.Маркет передаем campaign ID
+        const credentials = {
+          apiKey: integration.apiKey || '',
+          apiSecret: integration.apiSecret || '',
+          accessToken: '',
+          refreshToken: ''
+        };
+        const syncResult = await MarketplaceSyncService.syncYandexMarket(credentials, integration.campaignId);
+        results = [syncResult];
+      } else {
+        results = await MarketplaceSyncService.syncUserMarketplaces(userId);
+      }
       const result = results.find(r => r.success !== undefined) || results[0];
 
       if (!result) {

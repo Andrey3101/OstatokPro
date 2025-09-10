@@ -57,26 +57,59 @@ export class MarketplaceSyncService {
         lastSync: new Date()
       };
 
-      // Получаем токен доступа
-      const accessToken = await this.getOzonAccessToken(credentials);
-      if (!accessToken) {
+      // Инициализируем Ozon API сервис
+      const { OzonApiService } = await import('./ozonApiService');
+      const ozonApi = new OzonApiService({
+        clientId: credentials.apiKey,
+        apiKey: credentials.apiSecret || ''
+      });
+
+      // Тестируем подключение
+      const isConnected = await ozonApi.testConnection();
+      if (!isConnected) {
         result.success = false;
-        result.errors.push('Не удалось получить токен доступа Ozon');
+        result.errors.push('Не удалось подключиться к Ozon API');
         return result;
       }
 
       // Синхронизируем товары
       try {
-        const products = await this.fetchOzonProducts(accessToken);
-        result.productsUpdated = await this.updateProductsFromMarketplace('OZON', products);
+        const products = await ozonApi.getProducts(1000);
+        const marketplaceProducts = products.map(product => ({
+          id: product.product_id.toString(),
+          sku: product.offer_id,
+          name: product.name,
+          price: product.price.value,
+          stock: product.stocks[0]?.present || 0,
+          status: product.visible ? 'ACTIVE' : 'INACTIVE',
+          marketplace: 'OZON'
+        }));
+        result.productsUpdated = await this.updateProductsFromMarketplace('OZON', marketplaceProducts);
       } catch (error) {
         result.errors.push(`Ошибка синхронизации товаров Ozon: ${error}`);
       }
 
       // Синхронизируем заказы
       try {
-        const orders = await this.fetchOzonOrders(accessToken);
-        result.ordersUpdated = await this.updateOrdersFromMarketplace('OZON', orders);
+        const orders = await ozonApi.getFbsPostings();
+        const marketplaceOrders = orders.map(order => ({
+          id: order.posting_number,
+          orderNumber: order.order_number,
+          status: order.status,
+          totalAmount: order.total_price,
+          items: order.products.map(product => ({
+            sku: product.offer_id,
+            quantity: product.quantity,
+            price: product.price
+          })),
+          customerInfo: {
+            name: order.customer.name,
+            email: order.customer.email,
+            phone: order.customer.phone
+          },
+          createdAt: new Date(order.created_at)
+        }));
+        result.ordersUpdated = await this.updateOrdersFromMarketplace('OZON', marketplaceOrders);
       } catch (error) {
         result.errors.push(`Ошибка синхронизации заказов Ozon: ${error}`);
       }
@@ -141,7 +174,7 @@ export class MarketplaceSyncService {
   }
 
   // Яндекс.Маркет API интеграция
-  static async syncYandexMarket(credentials: MarketplaceCredentials): Promise<SyncResult> {
+  static async syncYandexMarket(credentials: MarketplaceCredentials, campaignId?: string): Promise<SyncResult> {
     try {
       logger.info('Starting Yandex Market sync', { apiKey: credentials.apiKey?.substring(0, 8) + '...' });
 
@@ -153,26 +186,66 @@ export class MarketplaceSyncService {
         lastSync: new Date()
       };
 
-      // Получаем токен доступа
-      const accessToken = await this.getYandexAccessToken(credentials);
-      if (!accessToken) {
+      // Проверяем наличие campaign ID
+      if (!campaignId) {
         result.success = false;
-        result.errors.push('Не удалось получить токен доступа Яндекс.Маркет');
+        result.errors.push('Campaign ID is required for Yandex Market integration');
+        return result;
+      }
+
+      // Инициализируем Yandex Market API сервис
+      const { YandexMarketApiService } = await import('./yandexMarketApiService');
+      const yandexApi = new YandexMarketApiService({
+        clientId: credentials.apiKey,
+        clientSecret: credentials.apiSecret || ''
+      }, campaignId);
+
+      // Тестируем подключение
+      const isConnected = await yandexApi.testConnection();
+      if (!isConnected) {
+        result.success = false;
+        result.errors.push('Не удалось подключиться к Yandex Market API');
         return result;
       }
 
       // Синхронизируем товары
       try {
-        const products = await this.fetchYandexProducts(accessToken);
-        result.productsUpdated = await this.updateProductsFromMarketplace('YANDEX_MARKET', products);
+        const products = await yandexApi.getAllProducts();
+        const marketplaceProducts = products.map(item => ({
+          id: item.offer?.shopSku,
+          sku: item.offer?.shopSku,
+          name: item.offer?.name,
+          price: item.offer?.price?.value || 0,
+          stock: item.offer?.stock?.count || 0,
+          status: item.offer?.status === 'ACTIVE' ? 'ACTIVE' : 'INACTIVE',
+          marketplace: 'YANDEX_MARKET'
+        }));
+        result.productsUpdated = await this.updateProductsFromMarketplace('YANDEX_MARKET', marketplaceProducts);
       } catch (error) {
         result.errors.push(`Ошибка синхронизации товаров Яндекс.Маркет: ${error}`);
       }
 
       // Синхронизируем заказы
       try {
-        const orders = await this.fetchYandexOrders(accessToken);
-        result.ordersUpdated = await this.updateOrdersFromMarketplace('YANDEX_MARKET', orders);
+        const orders = await yandexApi.getAllOrders();
+        const marketplaceOrders = orders.map(order => ({
+          id: order.id,
+          orderNumber: order.orderNumber,
+          status: order.status,
+          totalAmount: order.totalAmount?.value || 0,
+          items: order.items?.map(item => ({
+            sku: item.offer?.shopSku,
+            quantity: item.count,
+            price: item.price?.value || 0
+          })) || [],
+          customerInfo: {
+            name: order.buyer?.name,
+            email: order.buyer?.email,
+            phone: order.buyer?.phone
+          },
+          createdAt: new Date(order.createdAt)
+        }));
+        result.ordersUpdated = await this.updateOrdersFromMarketplace('YANDEX_MARKET', marketplaceOrders);
       } catch (error) {
         result.errors.push(`Ошибка синхронизации заказов Яндекс.Маркет: ${error}`);
       }
@@ -192,88 +265,7 @@ export class MarketplaceSyncService {
     }
   }
 
-  // Получение токена доступа Ozon
-  private static async getOzonAccessToken(credentials: MarketplaceCredentials): Promise<string | null> {
-    try {
-      const response = await axios.post('https://api-seller.ozon.ru/v1/auth/token', {
-        client_id: credentials.apiKey,
-        client_secret: credentials.apiSecret,
-        grant_type: 'client_credentials'
-      });
-
-      return response.data.access_token;
-    } catch (error) {
-      logger.error('Ozon token error:', error);
-      return null;
-    }
-  }
-
-  // Получение товаров Ozon
-  private static async fetchOzonProducts(accessToken: string): Promise<MarketplaceProduct[]> {
-    try {
-      const response = await axios.get('https://api-seller.ozon.ru/v2/product/list', {
-        headers: {
-          'Authorization': `Bearer ${accessToken}`,
-          'Content-Type': 'application/json'
-        },
-        params: {
-          limit: 1000
-        }
-      });
-
-      return response.data.result?.items?.map((item: any) => ({
-        id: item.product_id?.toString(),
-        sku: item.offer_id,
-        name: item.name,
-        price: item.price?.value || 0,
-        stock: item.stocks?.[0]?.present || 0,
-        status: item.visible ? 'ACTIVE' : 'INACTIVE',
-        marketplace: 'OZON'
-      })) || [];
-    } catch (error) {
-      logger.error('Fetch Ozon products error:', error);
-      throw error;
-    }
-  }
-
-  // Получение заказов Ozon
-  private static async fetchOzonOrders(accessToken: string): Promise<MarketplaceOrder[]> {
-    try {
-      const response = await axios.post('https://api-seller.ozon.ru/v2/posting/fbs/list', {
-        filter: {
-          since: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString(),
-          to: new Date().toISOString()
-        },
-        limit: 1000
-      }, {
-        headers: {
-          'Authorization': `Bearer ${accessToken}`,
-          'Content-Type': 'application/json'
-        }
-      });
-
-      return response.data.result?.map((order: any) => ({
-        id: order.posting_number,
-        orderNumber: order.order_number,
-        status: order.status,
-        totalAmount: order.total_price?.value || 0,
-        items: order.products?.map((product: any) => ({
-          sku: product.offer_id,
-          quantity: product.quantity,
-          price: product.price?.value || 0
-        })) || [],
-        customerInfo: {
-          name: order.customer?.name,
-          email: order.customer?.email,
-          phone: order.customer?.phone
-        },
-        createdAt: new Date(order.created_at)
-      })) || [];
-    } catch (error) {
-      logger.error('Fetch Ozon orders error:', error);
-      throw error;
-    }
-  }
+  // Удалены устаревшие методы Ozon API - теперь используется OzonApiService
 
   // Получение товаров Wildberries
   private static async fetchWildberriesProducts(apiKey: string): Promise<MarketplaceProduct[]> {
@@ -340,86 +332,6 @@ export class MarketplaceSyncService {
     }
   }
 
-  // Получение токена доступа Яндекс.Маркет
-  private static async getYandexAccessToken(credentials: MarketplaceCredentials): Promise<string | null> {
-    try {
-      const response = await axios.post('https://oauth.yandex.ru/token', {
-        grant_type: 'client_credentials',
-        client_id: credentials.apiKey,
-        client_secret: credentials.apiSecret
-      });
-
-      return response.data.access_token;
-    } catch (error) {
-      logger.error('Yandex token error:', error);
-      return null;
-    }
-  }
-
-  // Получение товаров Яндекс.Маркет
-  private static async fetchYandexProducts(accessToken: string): Promise<MarketplaceProduct[]> {
-    try {
-      const response = await axios.get('https://api.partner.market.yandex.ru/v2/campaigns/offer-mapping-entries', {
-        headers: {
-          'Authorization': `Bearer ${accessToken}`,
-          'Content-Type': 'application/json'
-        },
-        params: {
-          limit: 1000
-        }
-      });
-
-      return response.data.result?.offerMappingEntries?.map((item: any) => ({
-        id: item.offer?.shopSku,
-        sku: item.offer?.shopSku,
-        name: item.offer?.name,
-        price: item.offer?.price?.value || 0,
-        stock: item.offer?.stock?.count || 0,
-        status: item.offer?.status === 'ACTIVE' ? 'ACTIVE' : 'INACTIVE',
-        marketplace: 'YANDEX_MARKET'
-      })) || [];
-    } catch (error) {
-      logger.error('Fetch Yandex products error:', error);
-      throw error;
-    }
-  }
-
-  // Получение заказов Яндекс.Маркет
-  private static async fetchYandexOrders(accessToken: string): Promise<MarketplaceOrder[]> {
-    try {
-      const response = await axios.get('https://api.partner.market.yandex.ru/v2/campaigns/orders', {
-        headers: {
-          'Authorization': `Bearer ${accessToken}`,
-          'Content-Type': 'application/json'
-        },
-        params: {
-          limit: 1000,
-          fromDate: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString()
-        }
-      });
-
-      return response.data.result?.orders?.map((order: any) => ({
-        id: order.id?.toString(),
-        orderNumber: order.orderNumber,
-        status: order.status,
-        totalAmount: order.totalAmount || 0,
-        items: order.items?.map((item: any) => ({
-          sku: item.offer?.shopSku,
-          quantity: item.count,
-          price: item.price?.value || 0
-        })) || [],
-        customerInfo: {
-          name: order.buyer?.name,
-          email: order.buyer?.email,
-          phone: order.buyer?.phone
-        },
-        createdAt: new Date(order.createdAt)
-      })) || [];
-    } catch (error) {
-      logger.error('Fetch Yandex orders error:', error);
-      throw error;
-    }
-  }
 
   // Обновление товаров из маркетплейса
   private static async updateProductsFromMarketplace(_marketplace: string, products: MarketplaceProduct[]): Promise<number> {
@@ -533,16 +445,25 @@ export class MarketplaceSyncService {
     try {
       switch (marketplace) {
         case 'OZON':
-          const ozonToken = await this.getOzonAccessToken(credentials);
-          return !!ozonToken;
+          // Ozon uses API key authentication, no separate token needed
+          const { OzonApiService } = await import('./ozonApiService');
+          const ozonApi = new OzonApiService({
+            clientId: credentials.apiKey,
+            apiKey: credentials.apiSecret || ''
+          });
+          return await ozonApi.testConnection();
         
         case 'WILDBERRIES':
           await this.fetchWildberriesProducts(credentials.apiKey);
           return true;
         
         case 'YANDEX_MARKET':
-          const yandexToken = await this.getYandexAccessToken(credentials);
-          return !!yandexToken;
+          const { YandexMarketApiService } = await import('./yandexMarketApiService');
+          const yandexApi = new YandexMarketApiService({
+            clientId: credentials.apiKey,
+            clientSecret: credentials.apiSecret || ''
+          }, 'test'); // Campaign ID не важен для тестирования токена
+          return await yandexApi.testConnection();
         
         default:
           return false;

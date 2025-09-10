@@ -53,8 +53,8 @@ export async function connectRedis(): Promise<void> {
     });
     
   } catch (error) {
-    logger.error('❌ Redis connection failed:', error);
-    throw error;
+    logger.warn('⚠️ Redis connection failed, continuing without cache:', error);
+    // Don't throw error, just log warning and continue
   }
 }
 

@@ -31,11 +31,11 @@ export interface Config {
 }
 
 export const config: Config = {
-  port: parseInt(process.env['PORT'] || '3000', 10),
+  port: parseInt(process.env['PORT'] || '3001', 10),
   nodeEnv: process.env['NODE_ENV'] || 'development',
   server: {
     host: process.env['HOST'] || 'localhost',
-    port: parseInt(process.env['PORT'] || '3000', 10)
+    port: parseInt(process.env['PORT'] || '3001', 10)
   },
   env: process.env['NODE_ENV'] || 'development',
   jwt: {

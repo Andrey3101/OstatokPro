@@ -5,7 +5,38 @@ import { authMiddleware } from '../middleware/authMiddleware';
 
 const router = Router();
 
-// Применяем аутентификацию ко всем маршрутам
+// Тестовый endpoint без аутентификации
+router.get('/test', (_req, res) => {
+  try {
+    res.json({
+      success: true,
+      message: 'Marketplace API routes are working',
+      timestamp: new Date().toISOString(),
+      availableEndpoints: [
+        'GET /api/marketplace/ - Get integrations',
+        'POST /api/marketplace/ - Create integration',
+        'GET /api/marketplace/:id - Get integration by ID',
+        'PUT /api/marketplace/:id - Update integration',
+        'DELETE /api/marketplace/:id - Delete integration',
+        'POST /api/marketplace/:id/test - Test connection',
+        'POST /api/marketplace/:id/sync - Sync data',
+        'POST /api/marketplace/sync-all - Sync all',
+        'GET /api/marketplace/stats - Get stats'
+      ],
+      supportedMarketplaces: ['OZON', 'WILDBERRIES', 'YANDEX_MARKET']
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      error: {
+        message: 'Internal server error',
+        code: 'INTERNAL_ERROR'
+      }
+    });
+  }
+});
+
+// Применяем аутентификацию к остальным маршрутам
 router.use(authMiddleware.authenticate);
 
 // Получение списка интеграций с маркетплейсами

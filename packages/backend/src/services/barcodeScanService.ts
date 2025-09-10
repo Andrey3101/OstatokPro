@@ -331,27 +331,24 @@ export class BarcodeScanService {
     sku: string,
     quantity: number
   ): Promise<void> {
-    if (!apiKey) {
-      throw new Error('Ozon API key is required');
+    if (!apiKey || !apiSecret) {
+      throw new Error('Ozon API credentials are required');
     }
 
-    const response = await fetch('https://api-seller.ozon.ru/v1/product/import/stocks', {
-      method: 'POST',
-      headers: {
-        'Client-Id': apiKey,
-        'Api-Key': apiSecret,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({
-        stocks: [{
-          offer_id: sku,
-          stock: quantity
-        }]
-      })
-    });
+    try {
+      const { OzonApiService } = await import('./ozonApiService');
+      const ozonApi = new OzonApiService({
+        clientId: apiKey,
+        apiKey: apiSecret
+      });
 
-    if (!response.ok) {
-      throw new Error(`Ozon API error: ${response.statusText}`);
+      await ozonApi.updateStocks([{
+        offer_id: sku,
+        stock: quantity
+      }]);
+    } catch (error) {
+      logger.error('Error updating Ozon stock:', error);
+      throw new Error(`Ozon API error: ${error}`);
     }
   }
 
@@ -386,34 +383,37 @@ export class BarcodeScanService {
   // Обновление остатков на Яндекс.Маркет
   private static async updateYandexMarketStock(
     apiKey: string,
-    _apiSecret: string,
+    apiSecret: string,
     sku: string,
-    quantity: number
+    quantity: number,
+    campaignId?: string
   ): Promise<void> {
-    if (!apiKey) {
-      throw new Error('Yandex Market API key is required');
+    if (!apiKey || !apiSecret) {
+      throw new Error('Yandex Market API credentials are required');
     }
 
-    const response = await fetch(`https://api.partner.market.yandex.ru/v2/stocks.json`, {
-      method: 'PUT',
-      headers: {
-        'Authorization': `OAuth oauth_token="${apiKey}"`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({
-        skus: [{
-          sku: sku,
-          warehouseId: 1, // ID склада
-          items: [{
-            type: 'FIT',
-            count: quantity
-          }]
-        }]
-      })
-    });
+    if (!campaignId) {
+      throw new Error('Campaign ID is required for Yandex Market stock update');
+    }
 
-    if (!response.ok) {
-      throw new Error(`Yandex Market API error: ${response.statusText}`);
+    try {
+      const { YandexMarketApiService } = await import('./yandexMarketApiService');
+      const yandexApi = new YandexMarketApiService({
+        clientId: apiKey,
+        clientSecret: apiSecret
+      }, campaignId);
+
+      await yandexApi.updateStocks([{
+        sku: sku,
+        warehouseId: 1, // ID склада по умолчанию
+        items: [{
+          type: 'FIT',
+          count: quantity
+        }]
+      }]);
+    } catch (error) {
+      logger.error('Yandex Market stock update error:', error);
+      throw new Error(`Yandex Market API error: ${error instanceof Error ? error.message : 'Unknown error'}`);
     }
   }
 

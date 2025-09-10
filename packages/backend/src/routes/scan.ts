@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { scanController } from '../controllers/scanController';
 import { authMiddleware } from '../middleware/authMiddleware';
-import { trialMiddleware } from '../middleware/trialMiddleware.js';
+import { trialMiddleware } from '../middleware/trialMiddleware';
 
 const router = Router();
 

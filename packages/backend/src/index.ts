@@ -39,7 +39,7 @@ async function initializeApp() {
     await connectRedis();
     logger.info('✅ Redis connected successfully');
   } catch (error) {
-    logger.error('❌ Redis connection failed:', error);
+    logger.warn('⚠️ Redis connection failed, continuing without cache:', error);
   }
 }
 
@@ -72,6 +72,7 @@ app.get('/api/docs', (_req, res) => {
       customers: '/api/customers/*',
       warehouses: '/api/warehouses/*',
       marketplace: '/api/marketplace/*',
+      ozon: '/api/ozon/*',
       notifications: '/api/notifications/*',
       cache: '/api/cache/*'
     }
