@@ -23,6 +23,7 @@ import subscriptionRoutes from './subscription';
 import exportRoutes from './export';
 import paymentRoutes from './payments';
 import cacheRoutes from './cache';
+import aiRoutes from './ai';
 // Добавляем новые маршруты
 import employeeRoutes from './employee';
 import webhookRoutes from './webhook';
@@ -60,6 +61,7 @@ router.use('/telegram-notifications', telegramNotificationRoutes);
 router.use('/export', exportRoutes);
 router.use('/payments', paymentRoutes);
 router.use('/cache', cacheRoutes);
+router.use('/ai', aiRoutes);
 // Добавляем новые маршруты
 router.use('/employees', employeeRoutes);
 router.use('/webhooks', webhookRoutes);
