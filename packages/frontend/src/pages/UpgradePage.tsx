@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { useNavigate } from 'react-router-dom';
-import { paymentService, CreatePaymentRequest, CardData } from '../services/paymentService';
+import { paymentService, CreatePaymentRequest } from '../services/paymentService';
 import PaymentMethodSelector from '../components/payment/PaymentMethodSelector';
 import CardInput from '../components/payment/CardInput';
 
@@ -12,6 +12,14 @@ interface SubscriptionPlan {
   period: string;
   features: string[];
   popular?: boolean;
+}
+
+interface CardData {
+  number: string;
+  expMonth: string;
+  expYear: string;
+  cvv: string;
+  holderName: string;
 }
 
 const UpgradePage: React.FC = () => {

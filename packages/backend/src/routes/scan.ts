@@ -39,4 +39,5 @@ router.delete('/scanners/:id', scanController.deleteScanner);
 router.get('/dashboard', scanController.getScanDashboard);
 router.get('/stats', scanController.getScanStats);
 
+
 export default router;

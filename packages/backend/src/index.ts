@@ -8,6 +8,8 @@ import { logger } from './utils/logger';
 import { connectRedis } from './database/redis';
 import routes from './routes';
 import { errorMiddleware, notFoundMiddleware, unhandledErrorMiddleware } from './middleware/errorHandler';
+import { apiRateLimit } from './middleware/rateLimit';
+import { sqlInjectionProtection } from './middleware/sqlInjectionProtection';
 
 // Создание Express приложения
 const app = express();
@@ -28,6 +30,12 @@ app.use(cors({
 
 // Логирование
 app.use(morgan('combined'));
+
+// Rate limiting
+app.use('/api', apiRateLimit);
+
+// SQL injection protection
+app.use('/api', sqlInjectionProtection);
 
 // Статические файлы
 app.use('/uploads', express.static('uploads'));

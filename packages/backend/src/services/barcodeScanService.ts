@@ -20,13 +20,15 @@ export class BarcodeScanService {
         where: { userId, barcode }
       });
       
+      // Если товар не найден, возвращаем ошибку
       if (!product) {
         logger.warn(`Product not found for barcode: ${barcode}`);
         return {
           success: false,
           barcode,
-          message: 'Товар не найден',
-          product: null
+          message: 'Товар не найден в системе. Создайте товар вручную перед сканированием.',
+          product: null,
+          errorCode: 'PRODUCT_NOT_FOUND'
         };
       }
       
@@ -62,9 +64,10 @@ export class BarcodeScanService {
       // Обновление остатков (если это приемка)
       if (session?.type === 'RECEIVING') {
         await this.updateInventoryOnReceiving(product.id, quantity, userId);
-        // Синхронизируем с маркетплейсами
-        await this.syncWithMarketplaces(product.id);
       }
+      
+      // Синхронизируем с маркетплейсами для всех типов сканирования
+      await this.syncWithMarketplaces(product.id);
       
       return {
         success: true,
@@ -285,7 +288,8 @@ export class BarcodeScanService {
               integration.apiKey,
               integration.apiSecret,
               product.sku || product.barcode || '',
-              inventory.quantity
+              inventory.quantity,
+              (integration as any).campaignId // Передаем campaignId для Yandex.Market
             );
           }
 
@@ -309,7 +313,8 @@ export class BarcodeScanService {
     apiKey: string,
     apiSecret: string,
     sku: string,
-    quantity: number
+    quantity: number,
+    campaignId?: string
   ): Promise<void> {
     switch (marketplaceType) {
       case 'OZON':
@@ -319,7 +324,7 @@ export class BarcodeScanService {
         await this.updateWildberriesStock(apiKey, apiSecret, sku, quantity);
         break;
       case 'YANDEX_MARKET':
-        await this.updateYandexMarketStock(apiKey, apiSecret, sku, quantity);
+        await this.updateYandexMarketStock(apiKey, apiSecret, sku, quantity, campaignId);
         break;
     }
   }
@@ -457,6 +462,7 @@ export class BarcodeScanService {
       throw error;
     }
   }
+
 
   // Печать этикетки для отсканированного товара
   static async printLabelForScannedProduct(

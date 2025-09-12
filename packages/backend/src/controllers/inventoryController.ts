@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { PrismaClient } from '@prisma/client';
 import { logger } from '../utils/logger';
+import { cache, CACHE_TTL } from '../utils/cache';
 
 const prisma = new PrismaClient();
 
@@ -14,6 +15,29 @@ export const inventoryController = {
         return res.status(401).json({
           success: false,
           error: { message: 'Unauthorized' }
+        });
+      }
+
+      // Генерируем ключ кеша
+      const page = req.query['page'] || 1;
+      const limit = req.query['limit'] || 10;
+      const search = req.query['search'] || '';
+      const cacheKey = `inventory:${req.user.companyId}:${page}:${limit}:${search}`;
+
+      // Пытаемся получить данные из кеша
+      const cachedInventory = await cache.get(cacheKey);
+      if (cachedInventory) {
+        logger.debug('Inventory cache hit', { 
+          companyId: req.user.companyId, 
+          page, 
+          limit,
+          cacheKey 
+        });
+        
+        return res.status(200).json({
+          success: true,
+          data: cachedInventory,
+          fromCache: true
         });
       }
 
@@ -61,12 +85,24 @@ export const inventoryController = {
                 item.quantity <= ((item as any).minQuantity || 0) ? 'low_stock' : 'in_stock'
       }));
 
+      const result = {
+        inventory: formattedInventory,
+        total: formattedInventory.length
+      };
+
+      // Сохраняем в кеш
+      await cache.set(cacheKey, result, { ttl: CACHE_TTL.INVENTORY_LIST });
+
+      logger.info(`Retrieved ${formattedInventory.length} inventory items for company ${req.user.companyId}`, {
+        companyId: req.user.companyId,
+        total: formattedInventory.length,
+        cacheKey
+      });
+
       return res.status(200).json({
         success: true,
-        data: {
-          inventory: formattedInventory,
-          total: formattedInventory.length
-        }
+        data: result,
+        fromCache: false
       });
     } catch (error) {
       logger.error('Get inventory error', {
@@ -243,6 +279,16 @@ export const inventoryController = {
         status: updatedItem.quantity === 0 ? 'out_of_stock' : 
                 updatedItem.quantity <= ((updatedItem as any).minQuantity || 0) ? 'low_stock' : 'in_stock'
       };
+
+      // Инвалидируем кеш инвентаря для этой компании
+      await cache.invalidateInventoryCache(req.user.companyId, updatedItem.productId);
+
+      logger.info(`Inventory item updated: ${id}`, {
+        userId: req.user.userId,
+        companyId: req.user.companyId,
+        itemId: id,
+        productId: updatedItem.productId
+      });
 
       return res.status(200).json({
         success: true,

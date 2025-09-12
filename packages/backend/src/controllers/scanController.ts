@@ -2,6 +2,9 @@ import { Request, Response } from 'express';
 import { PrismaClient } from '@prisma/client';
 import { logger } from '../utils/logger';
 import { BarcodeScanService } from '../services/barcodeScanService';
+import { scanSchemas } from '../utils/validationSchemas';
+import { AppError, ErrorFactory } from '../utils/errorTypes';
+import { cache, CACHE_TTL } from '../utils/cache';
 // import { ScanSession, Scanner } from '@prisma/client';
 
 //type ScanSessionType = Awaited<ReturnType<PrismaClient['scanSession']['findMany']>>[0];
@@ -42,10 +45,14 @@ export const scanController = {
         }
       });
 
+      // Инвалидируем кеш сессий сканирования для этой компании
+      await cache.invalidateScanCache(req.user.companyId);
+
       logger.info(`Scan session created: ${session.id}`, {
         userId: req.user.userId,
         sessionId: session.id,
-        type
+        type,
+        companyId: req.user.companyId
       });
 
       return res.status(201).json({
@@ -79,13 +86,45 @@ export const scanController = {
         });
       }
 
+      // Генерируем ключ кеша
+      const page = req.query['page'] || 1;
+      const limit = req.query['limit'] || 50;
+      const status = req.query['status'] || '';
+      const cacheKey = `scan_sessions:${req.user.companyId}:${req.user.userId}:${page}:${limit}:${status}`;
+
+      // Пытаемся получить данные из кеша
+      const cachedSessions = await cache.get(cacheKey);
+      if (cachedSessions) {
+        logger.debug('Scan sessions cache hit', { 
+          companyId: req.user.companyId, 
+          userId: req.user.userId,
+          page, 
+          limit,
+          cacheKey 
+        });
+        
+        return res.status(200).json({
+          success: true,
+          data: cachedSessions,
+          fromCache: true
+        });
+      }
+
+      // Строим условие для фильтрации
+      const where: any = {
+        companyId: req.user.companyId,
+        userId: req.user.userId
+      };
+
+      if (status) {
+        where.status = status;
+      }
+
       const sessions = await prisma.scanSession.findMany({
-        where: {
-          companyId: req.user.companyId,
-          userId: req.user.userId
-        },
+        where,
         orderBy: { createdAt: 'desc' },
-        take: 50
+        take: Number(limit),
+        skip: (Number(page) - 1) * Number(limit)
       });
 
       const formattedSessions = sessions.map((session: any) => ({
@@ -100,9 +139,20 @@ export const scanController = {
         createdAt: session.createdAt
       }));
 
+      // Сохраняем в кеш
+      await cache.set(cacheKey, formattedSessions, { ttl: CACHE_TTL.SCAN_SESSIONS });
+
+      logger.info(`Retrieved ${formattedSessions.length} scan sessions for company ${req.user.companyId}`, {
+        companyId: req.user.companyId,
+        userId: req.user.userId,
+        total: formattedSessions.length,
+        cacheKey
+      });
+
       return res.status(200).json({
         success: true,
-        data: formattedSessions
+        data: formattedSessions,
+        fromCache: false
       });
     } catch (error) {
       logger.error('Get scan sessions error:', error);
@@ -148,9 +198,13 @@ export const scanController = {
         }
       });
 
+      // Инвалидируем кеш сессий сканирования для этой компании
+      await cache.invalidateScanCache(req.user.companyId, id);
+
       logger.info(`Scan session completed: ${id}`, {
         userId: req.user.userId,
         sessionId: id,
+        companyId: req.user.companyId,
         totalScans: (updatedSession.scannedItems as any[]).length
       });
 
@@ -176,20 +230,12 @@ export const scanController = {
   async addScanOperation(req: Request, res: Response) {
     try {
       if (!req.user) {
-        return res.status(401).json({
-          success: false,
-          error: { message: 'User not authenticated' }
-        });
+        throw ErrorFactory.authenticationError('User not authenticated');
       }
 
-      const { sessionId, barcode, quantity = 1, location } = req.body;
-
-      if (!sessionId || !barcode) {
-        return res.status(400).json({
-          success: false,
-          error: { message: 'Session ID and barcode are required' }
-        });
-      }
+      // Валидируем входные данные
+      const validatedData = scanSchemas.addScan.parse(req.body);
+      const { sessionId, barcode, quantity = 1, location } = validatedData;
 
       // Обрабатываем штрих-код
       const result = await BarcodeScanService.processScannedBarcode(
@@ -234,6 +280,26 @@ export const scanController = {
         }
       });
     } catch (error) {
+      if (error instanceof AppError) {
+        return res.status(error.type === 'AUTHENTICATION_ERROR' ? 401 : 400).json({
+          success: false,
+          error: error.toJSON()
+        });
+      }
+
+      if (error instanceof Error && error.name === 'ZodError') {
+        const zodError = error as any;
+        return res.status(400).json({
+          success: false,
+          error: {
+            type: 'VALIDATION_ERROR',
+            code: 'VALIDATION_ERROR',
+            message: 'Validation failed',
+            details: zodError.errors
+          }
+        });
+      }
+
       logger.error('Add scan operation error:', error);
       return res.status(500).json({
         success: false,
@@ -686,5 +752,6 @@ export const scanController = {
         error: { message: 'Internal server error' }
       });
     }
-  }
+  },
+
 };

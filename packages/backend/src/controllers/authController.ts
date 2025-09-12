@@ -8,8 +8,17 @@ const prisma = new PrismaClient();
 
 export const authController = {
   // Регистрация пользователя
-  async register(req: Request, res: Response) {
+async register(req: Request, res: Response) {
     try {
+      // Проверяем наличие JWT secret
+      if (!process.env['JWT_SECRET']) {
+        logger.error('JWT_SECRET environment variable is not set');
+        return res.status(500).json({
+          success: false,
+          error: { message: 'Server configuration error' }
+        });
+      }
+
       const { email, password, name, companyName } = req.body;
 
       logger.info('User registration attempt', { email, name });
@@ -85,7 +94,7 @@ export const authController = {
           companyId: (user as any).companyId,
           role: (user as any).role 
         },
-        process.env['JWT_SECRET'] || 'fallback-secret',
+        process.env['JWT_SECRET']!,
         { expiresIn: '1h' }
       );
 
@@ -127,6 +136,15 @@ export const authController = {
   // Вход пользователя
   async login(req: Request, res: Response) {
     try {
+      // Проверяем наличие JWT secret
+      if (!process.env['JWT_SECRET']) {
+        logger.error('JWT_SECRET environment variable is not set');
+        return res.status(500).json({
+          success: false,
+          error: { message: 'Server configuration error' }
+        });
+      }
+
       const { email, password } = req.body;
 
       logger.info('User login attempt', { email });
@@ -185,7 +203,7 @@ export const authController = {
           companyId: (user as any).companyId,
           role: (user as any).role 
         },
-        process.env['JWT_SECRET'] || 'fallback-secret',
+        process.env['JWT_SECRET']!,
         { expiresIn: '1h' }
       );
 

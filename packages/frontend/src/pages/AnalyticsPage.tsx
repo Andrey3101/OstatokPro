@@ -47,55 +47,18 @@ const AnalyticsPage: React.FC = () => {
   const { data: analytics, isLoading } = useQuery({
     queryKey: ['analytics', timeRange],
     queryFn: async (): Promise<AnalyticsData> => {
-      await new Promise(resolve => setTimeout(resolve, 1000));
-      return {
-        revenue: {
-          total: 1250000,
-          growth: 12.5,
-          daily: [
-            { date: '2024-01-01', amount: 45000 },
-            { date: '2024-01-02', amount: 52000 },
-            { date: '2024-01-03', amount: 38000 },
-            { date: '2024-01-04', amount: 61000 },
-            { date: '2024-01-05', amount: 55000 },
-            { date: '2024-01-06', amount: 48000 },
-            { date: '2024-01-07', amount: 67000 }
-          ]
-        },
-        orders: {
-          total: 2340,
-          growth: 8.3,
-          daily: [
-            { date: '2024-01-01', count: 45 },
-            { date: '2024-01-02', count: 52 },
-            { date: '2024-01-03', count: 38 },
-            { date: '2024-01-04', count: 61 },
-            { date: '2024-01-05', count: 55 },
-            { date: '2024-01-06', count: 48 },
-            { date: '2024-01-07', count: 67 }
-          ]
-        },
-        products: {
-          total: 1234,
-          topSelling: [
-            { name: 'iPhone 15', sales: 156, revenue: 1248000 },
-            { name: 'MacBook Pro', sales: 89, revenue: 1780000 },
-            { name: 'AirPods Pro', sales: 234, revenue: 585000 },
-            { name: 'iPad Air', sales: 67, revenue: 469000 },
-            { name: 'Apple Watch', sales: 123, revenue: 492000 }
-          ]
-        },
-        customers: {
-          total: 1234,
-          new: 89,
-          returning: 1145
-        },
-        inventory: {
-          totalValue: 2500000,
-          lowStock: 23,
-          turnover: 4.2
+      const response = await fetch(`/api/analytics?timeRange=${timeRange}`, {
+        headers: {
+          'Authorization': `Bearer ${localStorage.getItem('token')}`,
+          'Content-Type': 'application/json'
         }
-      };
+      });
+      
+      if (!response.ok) {
+        throw new Error('Failed to fetch analytics data');
+      }
+      
+      return response.json();
     }
   });
 

@@ -1,12 +1,13 @@
 import express from 'express';
 import { authController } from '../controllers/authController';
 import { authMiddleware } from '../middleware/authMiddleware';
+import { authRateLimit } from '../middleware/rateLimit';
 
 const router = express.Router();
 
 // Регистрация и аутентификация
-router.post('/register', authController.register.bind(authController));
-router.post('/login', authController.login.bind(authController));
+router.post('/register', authRateLimit, authController.register.bind(authController));
+router.post('/login', authRateLimit, authController.login.bind(authController));
 router.post('/logout', authMiddleware.authenticate, authController.logout.bind(authController));
 router.post('/refresh', authController.refreshToken.bind(authController));
 

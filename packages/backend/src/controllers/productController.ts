@@ -1,6 +1,10 @@
 import { Request, Response } from 'express';
 import { PrismaClient } from '@prisma/client';
 import { logger } from '../utils/logger';
+import { getPaginationParams, createPaginatedResult } from '../utils/pagination';
+import { productSchemas } from '../utils/validationSchemas';
+import { AppError, ErrorFactory } from '../utils/errorTypes';
+import { cache, CACHE_TTL } from '../utils/cache';
 
 const prisma = new PrismaClient();
 
@@ -8,19 +12,58 @@ export const productController = {
   getAllProducts: async (req: Request, res: Response) => {
     try {
       if (!req.user) {
-        return res.status(401).json({
-          success: false,
-          error: { message: 'User not authenticated' }
+        throw ErrorFactory.authenticationError('User not authenticated');
+      }
+
+      // Получаем параметры пагинации
+      const { page, limit, offset, sortBy, sortOrder } = getPaginationParams(req);
+
+      // Генерируем ключ кеша
+      const searchQuery = req.query['search'] as string || '';
+      const cacheKey = `products:${req.user.companyId}:${page}:${limit}:${sortBy}:${sortOrder}:${searchQuery}`;
+
+      // Пытаемся получить данные из кеша
+      const cachedResult = await cache.get(cacheKey);
+      if (cachedResult) {
+        logger.debug('Products cache hit', { 
+          companyId: req.user.companyId, 
+          page, 
+          limit,
+          cacheKey 
+        });
+        
+        return res.status(200).json({
+          success: true,
+          data: cachedResult,
+          fromCache: true
         });
       }
 
-      // Получаем товары только для компании пользователя
+      // Строим условие для поиска
+      const where: any = {
+        user: {
+          companyId: req.user.companyId
+        }
+      };
+
+      // Добавляем поиск если есть
+      if (req.query['search']) {
+        where.OR = [
+          { name: { contains: req.query['search'] as string, mode: 'insensitive' } },
+          { sku: { contains: req.query['search'] as string, mode: 'insensitive' } },
+          { barcode: { contains: req.query['search'] as string, mode: 'insensitive' } }
+        ];
+      }
+
+      // Строим параметры сортировки
+      const orderBy = sortBy ? { [sortBy]: sortOrder } : { createdAt: 'desc' };
+
+      // Получаем общее количество товаров
+      const total = await (prisma.product as any).count({ where });
+
+      // Получаем товары с пагинацией
       const products = await (prisma.product as any).findMany({
-        where: {
-          user: {
-            companyId: req.user.companyId
-          }
-        },
+        where,
         include: {
           inventory: true,
           user: {
@@ -31,7 +74,9 @@ export const productController = {
             }
           }
         },
-        orderBy: { createdAt: 'desc' }
+        orderBy,
+        skip: offset,
+        take: limit
       });
 
       const formattedProducts = products.map((product: any) => ({
@@ -39,25 +84,45 @@ export const productController = {
         sku: product.sku,
         name: product.name,
         barcode: product.barcode,
-        description: (product as any).description,
-        costPrice: (product as any).costPrice,
-        inventory: (product as any).inventory ? {
-          quantity: (product as any).inventory.quantity,
-          availableQuantity: (product as any).inventory.availableQuantity,
-          reservedQuantity: (product as any).inventory.reservedQuantity,
-          lastUpdated: (product as any).inventory.lastUpdated
+        description: product.description,
+        costPrice: product.costPrice,
+        sellingPrice: product.sellingPrice,
+        inventory: product.inventory ? {
+          quantity: product.inventory.quantity,
+          availableQuantity: product.inventory.availableQuantity,
+          reservedQuantity: product.inventory.reservedQuantity,
+          lastUpdated: product.inventory.lastUpdated
         } : null,
         createdAt: product.createdAt,
         updatedAt: product.updatedAt
       }));
 
-      logger.info(`Retrieved ${products.length} products for company ${req.user.companyId}`);
+      // Создаем результат с пагинацией
+      const result = createPaginatedResult(formattedProducts, total, page, limit);
+
+      // Сохраняем в кеш
+      await cache.set(cacheKey, result, { ttl: CACHE_TTL.PRODUCTS_LIST });
+
+      logger.info(`Retrieved ${products.length} products for company ${req.user.companyId}`, {
+        page,
+        limit,
+        total,
+        cacheKey
+      });
 
       return res.status(200).json({
         success: true,
-        data: { products: formattedProducts }
+        data: result,
+        fromCache: false
       });
     } catch (error) {
+      if (error instanceof AppError) {
+        return res.status(error.type === 'AUTHENTICATION_ERROR' ? 401 : 400).json({
+          success: false,
+          error: error.toJSON()
+        });
+      }
+
       logger.error('Get all products error:', error);
       return res.status(500).json({
         success: false,
@@ -76,6 +141,25 @@ export const productController = {
       }
 
       const { id } = req.params;
+
+      // Генерируем ключ кеша
+      const cacheKey = `product_detail:${id}:${req.user.companyId}`;
+
+      // Пытаемся получить данные из кеша
+      const cachedProduct = await cache.get(cacheKey);
+      if (cachedProduct) {
+        logger.debug('Product detail cache hit', { 
+          productId: id, 
+          companyId: req.user.companyId,
+          cacheKey 
+        });
+        
+        return res.status(200).json({
+          success: true,
+          data: { product: cachedProduct },
+          fromCache: true
+        });
+      }
 
       // Получаем товар только если он принадлежит компании пользователя
       const product = await (prisma.product as any).findFirst({
@@ -121,9 +205,19 @@ export const productController = {
         updatedAt: product.updatedAt
       };
 
+      // Сохраняем в кеш
+      await cache.set(cacheKey, formattedProduct, { ttl: CACHE_TTL.PRODUCT_DETAIL });
+
+      logger.info(`Retrieved product ${id} for company ${req.user.companyId}`, {
+        productId: id,
+        companyId: req.user.companyId,
+        cacheKey
+      });
+
       return res.status(200).json({
         success: true,
-        data: { product: formattedProduct }
+        data: { product: formattedProduct },
+        fromCache: false
       });
     } catch (error) {
       logger.error('Get product by id error:', error);
@@ -137,21 +231,12 @@ export const productController = {
   createProduct: async (req: Request, res: Response) => {
     try {
       if (!req.user) {
-        return res.status(401).json({
-          success: false,
-          error: { message: 'User not authenticated' }
-        });
+        throw ErrorFactory.authenticationError('User not authenticated');
       }
 
-      const { sku, name, barcode, description, costPrice } = req.body;
-
-      // Проверяем обязательные поля
-      if (!sku || !name || !barcode) {
-        return res.status(400).json({
-          success: false,
-          error: { message: 'SKU, name, and barcode are required' }
-        });
-      }
+      // Валидируем входные данные
+      const validatedData = productSchemas.create.parse(req.body);
+      const { sku, name, barcode, description, costPrice, sellingPrice } = validatedData;
 
       // Проверяем, не существует ли уже товар с таким SKU или штрих-кодом
       const existingProduct = await (prisma.product as any).findFirst({
@@ -167,9 +252,10 @@ export const productController = {
       });
 
       if (existingProduct) {
-        return res.status(409).json({
-          success: false,
-          error: { message: 'Product with this SKU or barcode already exists' }
+        throw ErrorFactory.conflictError('Product with this SKU or barcode already exists', {
+          sku,
+          barcode,
+          existingProductId: existingProduct.id
         });
       }
 
@@ -181,6 +267,7 @@ export const productController = {
           barcode,
           description: description || '',
           costPrice: costPrice || 0,
+          sellingPrice: sellingPrice || 0,
           userId: req.user.userId
         },
         include: {
@@ -212,11 +299,42 @@ export const productController = {
         updatedAt: product.updatedAt
       };
 
+      // Инвалидируем кеш продуктов для этой компании
+      await cache.invalidateProductCache(product.id, req.user.companyId);
+
+      logger.info(`Product created: ${product.id}`, {
+        userId: req.user.userId,
+        companyId: req.user.companyId,
+        sku,
+        name
+      });
+
       return res.status(201).json({
         success: true,
         data: { product: formattedProduct }
       });
     } catch (error) {
+      if (error instanceof AppError) {
+        return res.status(error.type === 'AUTHENTICATION_ERROR' ? 401 : 
+                         error.type === 'CONFLICT_ERROR' ? 409 : 400).json({
+          success: false,
+          error: error.toJSON()
+        });
+      }
+
+      if (error instanceof Error && error.name === 'ZodError') {
+        const zodError = error as any;
+        return res.status(400).json({
+          success: false,
+          error: {
+            type: 'VALIDATION_ERROR',
+            code: 'VALIDATION_ERROR',
+            message: 'Validation failed',
+            details: zodError.errors
+          }
+        });
+      }
+
       logger.error('Create product error:', error);
       return res.status(500).json({
         success: false,
@@ -316,6 +434,15 @@ export const productController = {
         updatedAt: product.updatedAt
       };
 
+      // Инвалидируем кеш продуктов для этой компании
+      await cache.invalidateProductCache(product.id, req.user.companyId);
+
+      logger.info(`Product updated: ${product.id}`, {
+        userId: req.user.userId,
+        companyId: req.user.companyId,
+        productId: id
+      });
+
       return res.status(200).json({
         success: true,
         data: { product: formattedProduct }
@@ -360,6 +487,16 @@ export const productController = {
       // Удаляем товар (каскадное удаление также удалит связанные записи инвентаря)
       await prisma.product.delete({
         where: { id }
+      });
+
+      // Инвалидируем кеш продуктов для этой компании
+      const companyId = req.user.companyId!;
+      await cache.invalidateProductCache(id as string, companyId);
+
+      logger.info(`Product deleted: ${id}`, {
+        userId: req.user.userId,
+        companyId: req.user.companyId,
+        productId: id
       });
 
       return res.status(200).json({

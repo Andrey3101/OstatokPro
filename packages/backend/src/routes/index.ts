@@ -1,6 +1,6 @@
 ﻿import express from 'express';
 import { cacheMiddleware } from '../middleware/cache';
-import { generalLimiter, authLimiter } from '../middleware/rateLimit';
+import { apiRateLimit, authRateLimit } from '../middleware/rateLimit';
 
 // Import routes
 import authRoutes from './auth';
@@ -22,6 +22,7 @@ import notificationRoutes from './notification';
 import subscriptionRoutes from './subscription';
 import exportRoutes from './export';
 import paymentRoutes from './payments';
+import cacheRoutes from './cache';
 // Добавляем новые маршруты
 import employeeRoutes from './employee';
 import webhookRoutes from './webhook';
@@ -35,8 +36,8 @@ router.use('/orders', cacheMiddleware.orderCache({ ttl: 120 }));
 router.use('/analytics', cacheMiddleware.analyticsCache({ ttl: 3600 }));
 
 // Apply rate limiting
-router.use('/auth', authLimiter);
-router.use('/', generalLimiter);
+router.use('/auth', authRateLimit);
+router.use('/', apiRateLimit);
 
 // API Routes - все под /api
 router.use('/auth', authRoutes);
@@ -58,39 +59,9 @@ router.use('/system', systemRoutes);
 router.use('/telegram-notifications', telegramNotificationRoutes);
 router.use('/export', exportRoutes);
 router.use('/payments', paymentRoutes);
+router.use('/cache', cacheRoutes);
 // Добавляем новые маршруты
 router.use('/employees', employeeRoutes);
 router.use('/webhooks', webhookRoutes);
-
-// Cache management endpoints
-router.post('/cache/clear', async (_req, res) => {
-  try {
-    // TODO: Implement cache clearing
-    return res.status(200).json({
-      success: true,
-      data: { message: 'Cache cleared successfully' }
-    });
-  } catch (error) {
-    return res.status(500).json({
-      success: false,
-      error: { message: 'Failed to clear cache' }
-    });
-  }
-});
-
-router.get('/cache/stats', async (_req, res) => {
-  try {
-    // TODO: Implement cache stats
-    return res.status(200).json({
-      success: true,
-      data: { stats: {} }
-    });
-  } catch (error) {
-    return res.status(500).json({
-      success: false,
-      error: { message: 'Failed to get cache stats' }
-    });
-  }
-});
 
 export default router;

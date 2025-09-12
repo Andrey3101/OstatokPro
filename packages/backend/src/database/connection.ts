@@ -62,62 +62,6 @@ export async function runMigrations(): Promise<void> {
   }
 }
 
-// Функция для заполнения базы тестовыми данными
-export async function seedDatabase(): Promise<void> {
-  try {
-    logger.info('Seeding database with test data...');
-    
-    // Проверяем, есть ли уже данные
-    const userCount = await prisma.user.count();
-    
-    if (userCount > 0) {
-      logger.info('Database already contains data, skipping seed');
-      return;
-    }
-    
-    // Создаем тестового пользователя
-    const testUser = await prisma.user.create({
-      data: {
-        email: 'test@ostatokpro.com',
-        password: 'hashedpassword123',
-        firstName: 'Test',
-        lastName: 'User',
-        role: 'EMPLOYEE',
-        status: 'ACTIVE',
-      }
-    });
-    
-    logger.info('✅ Test user created:', testUser.email);
-    
-    // Создаем тестовые товары
-    const testProducts = await Promise.all([
-      prisma.product.create({
-        data: {
-          sku: 'TEST001',
-          name: 'Тестовый товар 1',
-          description: 'Описание тестового товара 1',
-          userId: testUser.id
-        }
-      }),
-      prisma.product.create({
-        data: {
-          sku: 'TEST002',
-          name: 'Тестовый товар 2',
-          description: 'Описание тестового товара 2',
-          userId: testUser.id
-        }
-      })
-    ]);
-    
-    logger.info('✅ Test products created:', testProducts.length);
-    
-    logger.info('✅ Database seeding completed');
-    
-  } catch (error) {
-    logger.error('❌ Database seeding failed:', error);
-    throw error;
-  }
-}
 
 // Функция для сброса базы данных (только для разработки)
 export async function resetDatabase(): Promise<void> {
