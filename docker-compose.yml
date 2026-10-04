@@ -1,0 +1,76 @@
+# Локальный запуск и простой продакшен на одном сервере.
+#   cp packages/backend/env.example packages/backend/.env   # заполнить секреты
+#   docker compose up -d --build                            # http://localhost:8080
+#   docker compose --profile bot up -d                      # + Telegram-бот
+name: ostatokpro
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ostatokpro
+      POSTGRES_USER: ostatokpro
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ostatokpro}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ostatokpro -d ostatokpro"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: .
+      dockerfile: packages/backend/Dockerfile
+    env_file: packages/backend/.env
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://ostatokpro:${POSTGRES_PASSWORD:-ostatokpro}@postgres:5432/ostatokpro?schema=public
+      REDIS_HOST: redis
+      PORT: 3000
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: .
+      dockerfile: packages/frontend/Dockerfile
+    ports:
+      - "${WEB_PORT:-8080}:8080"
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+  telegram-bot:
+    profiles: ["bot"]
+    build:
+      context: .
+      dockerfile: packages/telegram-bot/Dockerfile
+    env_file: packages/telegram-bot/.env
+    environment:
+      API_BASE_URL: http://backend:3000/api
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  redis_data:

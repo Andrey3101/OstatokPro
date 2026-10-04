@@ -9,6 +9,7 @@ import {
   Scanner,
   ScanFilter
 } from "@ostatokpro/shared";
+import type { ScanSessionKind } from '@ostatokpro/shared';
 
 const ScanPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'scanner' | 'sessions' | 'results' | 'scanners'>('scanner');
@@ -42,7 +43,7 @@ const ScanPage: React.FC = () => {
 
   // Мутации
   const createSessionMutation = useMutation({
-    mutationFn: (data: { name: string; description?: string; warehouseId: string }) => 
+    mutationFn: (data: { name: string; description?: string; type: ScanSessionKind }) => 
       scanService.createScanSession(data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['scanSessions'] });
@@ -87,9 +88,8 @@ const ScanPage: React.FC = () => {
   });
 
   // Обработчики
-  const handleCreateSession = (name: string, description?: string) => {
-    // Временно используем фиксированный warehouseId, в реальном приложении он должен приходить из контекста
-    createSessionMutation.mutate({ name, description, warehouseId: 'default-warehouse-id' });
+  const handleCreateSession = (name: string, description: string | undefined, type: ScanSessionKind) => {
+    createSessionMutation.mutate({ name, description, type });
   };
 
   const handleDeleteResult = (id: string) => {
@@ -250,12 +250,20 @@ const ScanPage: React.FC = () => {
                     className="flex-1 border border-gray-300 rounded-lg px-3 py-2"
                     id="sessionDescription"
                   />
+                  <select id="sessionType" className="border border-gray-300 rounded-lg px-3 py-2" defaultValue="RECEIVING" title="Как скан влияет на остаток">
+                    <option value="RECEIVING">Приёмка (+)</option>
+                    <option value="SHIPPING">Отгрузка (−)</option>
+                    <option value="RETURN">Возврат (+)</option>
+                    <option value="WRITE_OFF">Списание (−)</option>
+                    <option value="INVENTORY">Инвентаризация (=)</option>
+                  </select>
                   <button
                     onClick={() => {
                       const name = (document.getElementById('sessionName') as HTMLInputElement).value;
                       const description = (document.getElementById('sessionDescription') as HTMLInputElement).value;
+                      const type = (document.getElementById('sessionType') as HTMLSelectElement).value as ScanSessionKind;
                       if (name.trim()) {
-                        handleCreateSession(name, description || undefined);
+                        handleCreateSession(name, description || undefined, type);
                         (document.getElementById('sessionName') as HTMLInputElement).value = '';
                         (document.getElementById('sessionDescription') as HTMLInputElement).value = '';
                       }

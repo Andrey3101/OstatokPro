@@ -1,0 +1,31 @@
+# Зависимости
+node_modules/
+
+# Сборка
+dist/
+build/
+*.tsbuildinfo
+coverage/
+.vitest/
+
+# Переменные окружения и секреты (шаблоны — env.example)
+.env
+.env.*
+*.backup
+*.pem
+*.key
+
+# Логи и временные файлы
+logs/
+*.log
+tmp/
+temp/
+uploads/
+backups/
+
+# IDE / ОС
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db

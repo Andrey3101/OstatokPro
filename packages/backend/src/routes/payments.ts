@@ -1,31 +1,18 @@
 import { Router } from 'express';
-import { paymentController } from '../controllers/paymentController';
-import { webhookController } from '../controllers/webhookController';
+import { billingController as c } from '../billing/billingController';
 import { authMiddleware } from '../middleware/authMiddleware';
+import { asyncHandler } from '../utils/asyncHandler';
 
 const router = Router();
 
-// Публичные webhook'и (без аутентификации)
-router.post('/webhooks/yookassa', webhookController.yookassaWebhook);
-router.post('/webhooks/tinkoff', webhookController.tinkoffWebhook);
-router.post('/webhooks/stripe', webhookController.stripeWebhook);
+// Публичный вебхук (проверка по IP и повторному запросу статуса)
+router.post('/webhooks/yookassa', asyncHandler(c.yookassaWebhook));
 
-// Защищенные маршруты (требуют аутентификации)
+router.get('/plans', c.plans);
 router.use(authMiddleware.authenticate);
-
-// Создание платежа за подписку
-router.post('/subscription', paymentController.createSubscriptionPayment);
-
-// Получение статуса платежа
-router.get('/:paymentId/status', paymentController.getPaymentStatus);
-
-// Получение платежей пользователя
-router.get('/user', paymentController.getUserPayments);
-
-// Отмена платежа
-router.post('/:paymentId/cancel', paymentController.cancelPayment);
-
-// Получение доступных методов оплаты
-router.get('/methods', paymentController.getPaymentMethods);
+router.get('/subscription', asyncHandler(c.current));
+router.post('/checkout', authMiddleware.requireRole('ADMIN'), asyncHandler(c.checkout));
+router.get('/', asyncHandler(c.history));
+router.get('/:id', asyncHandler(c.status));
 
 export default router;

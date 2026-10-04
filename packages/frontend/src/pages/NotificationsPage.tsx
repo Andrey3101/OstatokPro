@@ -31,7 +31,7 @@ const NotificationsPage: React.FC = () => {
   const { data: notifications, isLoading, error } = useQuery({
     queryKey: ['notifications', filter],
     queryFn: async () => {
-      const endpoint = filter === 'unread' ? '/notifications/unread/list' : '/notifications';
+      const endpoint = filter === 'unread' ? '/notifications/unread' : '/notifications';
       const response = await apiClient.get(endpoint);
       return response.data;
     }

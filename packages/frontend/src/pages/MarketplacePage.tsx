@@ -1,504 +1,253 @@
-import React, { useState } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import apiClient from "../services/apiClient";
-import { toast } from "react-hot-toast";
-import { 
-  PlusIcon, 
-  PlayIcon, 
-  CheckCircleIcon, 
-  XCircleIcon,
-  ArrowPathIcon,
-  TrashIcon,
-  PencilIcon,
-  EyeIcon
-} from "@heroicons/react/24/outline";
+import React, { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'react-hot-toast';
+import LoadingSpinner from '../components/common/LoadingSpinner';
+import { getErrorMessage } from '../services/apiClient';
+import { Integration, IntegrationInput, marketplaceService, MarketplaceType, SyncReport } from '../services/marketplaceService';
+import { MARKETPLACE_LABEL } from '../services/analyticsService';
 
-interface Integration {
-  id: string;
-  name: string;
-  type: string;
-  status: string;
-  apiKey: string | null;
-  apiSecret: string | null;
-  lastSync: string | null;
-  syncStatus: string;
-  productsCount: number;
-  ordersCount: number;
-  createdAt: string;
-  updatedAt: string;
-}
+/** Подсказки по ключам для каждой площадки (актуально на 2026). */
+const HINTS: Record<MarketplaceType, string> = {
+  WILDBERRIES:
+    'Кабинет WB → Настройки → Доступ к API. Для облачного сервиса нужен сервисный токен с категориями «Контент», «Маркетплейс», «Статистика», «Аналитика». Токен действует 180 дней.',
+  OZON: 'Кабинет Ozon → Настройки → Seller API: Client-Id и API-ключ с ролью «Admin read only» + «Товары». Новые ключи действуют 3 месяца.',
+  YANDEX_MARKET: 'Кабинет Маркета → Настройки → API и модули → Api-Key токен (OAuth устарел) и ID кампании магазина.',
+};
 
-interface CreateIntegrationForm {
-  name: string;
-  type: string;
-  apiKey: string;
-  apiSecret: string;
-}
+const emptyForm: IntegrationInput = { name: '', type: 'WILDBERRIES', apiKey: '' };
 
 const MarketplacePage: React.FC = () => {
-  const queryClient = useQueryClient();
-  const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
-  const [isEditModalOpen, setIsEditModalOpen] = useState(false);
-  const [editingIntegration, setEditingIntegration] = useState<Integration | null>(null);
-  const [formData, setFormData] = useState<CreateIntegrationForm>({
-    name: '',
-    type: '',
-    apiKey: '',
-    apiSecret: ''
-  });
+  const qc = useQueryClient();
+  const [form, setForm] = useState<IntegrationInput>(emptyForm);
+  const [showForm, setShowForm] = useState(false);
+  const [warehouses, setWarehouses] = useState<Record<string, Array<{ id: string; name: string }>>>({});
+  const [lastReport, setLastReport] = useState<SyncReport | null>(null);
 
-  const { data, isLoading, error } = useQuery({
-    queryKey: ['marketplaceIntegrations'],
-    queryFn: async () => {
-      const res = await apiClient.get('/marketplace');
-      return res.data;
-    }
-  });
+  const { data: integrations, isLoading } = useQuery({ queryKey: ['integrations'], queryFn: marketplaceService.list });
+  const refresh = () => qc.invalidateQueries({ queryKey: ['integrations'] });
 
-  const createMutation = useMutation({
-    mutationFn: async (payload: CreateIntegrationForm) => {
-      return (await apiClient.post('/marketplace', payload)).data;
-    },
+  const create = useMutation({
+    mutationFn: marketplaceService.create,
     onSuccess: () => {
-      toast.success('Интеграция создана успешно');
-      queryClient.invalidateQueries({ queryKey: ['marketplaceIntegrations'] });
-      setIsCreateModalOpen(false);
-      setFormData({ name: '', type: '', apiKey: '', apiSecret: '' });
+      toast.success('Кабинет подключён. Проверьте ключ и выберите склад.');
+      setForm(emptyForm);
+      setShowForm(false);
+      void refresh();
     },
-    onError: (e: any) => toast.error(e?.response?.data?.error?.message || 'Ошибка создания интеграции')
+    onError: (e) => toast.error(getErrorMessage(e)),
   });
 
-  const updateMutation = useMutation({
-    mutationFn: async ({ id, payload }: { id: string; payload: Partial<CreateIntegrationForm> }) => {
-      return (await apiClient.put(`/marketplace/${id}`, payload)).data;
+  const test = useMutation({
+    mutationFn: (id: string) => marketplaceService.test(id),
+    onSuccess: (r, id) => {
+      toast.success(`Ключ работает${r.account ? `: ${r.account}` : ''}`);
+      setWarehouses((w) => ({ ...w, [id]: r.warehouses }));
+      void refresh();
     },
-    onSuccess: () => {
-      toast.success('Интеграция обновлена успешно');
-      queryClient.invalidateQueries({ queryKey: ['marketplaceIntegrations'] });
-      setIsEditModalOpen(false);
-      setEditingIntegration(null);
+    onError: (e) => {
+      toast.error(getErrorMessage(e));
+      void refresh();
     },
-    onError: (e: any) => toast.error(e?.response?.data?.error?.message || 'Ошибка обновления интеграции')
   });
 
-  const deleteMutation = useMutation({
-    mutationFn: async (id: string) => (await apiClient.delete(`/marketplace/${id}`)).data,
-    onSuccess: () => {
-      toast.success('Интеграция удалена');
-      queryClient.invalidateQueries({ queryKey: ['marketplaceIntegrations'] });
+  const update = useMutation({
+    mutationFn: ({ id, patch }: { id: string; patch: Parameters<typeof marketplaceService.update>[1] }) => marketplaceService.update(id, patch),
+    onSuccess: () => void refresh(),
+    onError: (e) => toast.error(getErrorMessage(e)),
+  });
+
+  const sync = useMutation({
+    mutationFn: (id: string) => marketplaceService.sync(id),
+    onSuccess: (r) => {
+      setLastReport(r);
+      if (r.errors.length) toast.error(`Синхронизация с ошибками: ${r.errors.length}`);
+      else toast.success('Синхронизация завершена');
+      void refresh();
+      void qc.invalidateQueries({ queryKey: ['overview'] });
     },
-    onError: (e: any) => toast.error(e?.response?.data?.error?.message || 'Ошибка удаления интеграции')
+    onError: (e) => toast.error(getErrorMessage(e)),
   });
 
-  const testMutation = useMutation({
-    mutationFn: async (id: string) => (await apiClient.post(`/marketplace/${id}/test`)).data,
-    onSuccess: () => toast.success('Подключение успешно'),
-    onError: (e: any) => toast.error(e?.response?.data?.error?.message || 'Ошибка подключения')
+  const remove = useMutation({
+    mutationFn: (id: string) => marketplaceService.remove(id),
+    onSuccess: () => void refresh(),
+    onError: (e) => toast.error(getErrorMessage(e)),
   });
 
-  const syncMutation = useMutation({
-    mutationFn: async (id: string) => (await apiClient.post(`/marketplace/${id}/sync`)).data,
-    onSuccess: (data) => {
-      const result = data.data.syncResult;
-      toast.success(`Синхронизация завершена: ${result.productsUpdated} товаров, ${result.ordersUpdated} заказов`);
-      queryClient.invalidateQueries({ queryKey: ['marketplaceIntegrations'] });
-    },
-    onError: (e: any) => toast.error(e?.response?.data?.error?.message || 'Ошибка синхронизации')
-  });
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    create.mutate({ ...form, name: form.name || MARKETPLACE_LABEL[form.type] || form.type });
+  };
 
-  const syncAllMutation = useMutation({
-    mutationFn: async () => (await apiClient.post('/marketplace/sync-all')).data,
-    onSuccess: (data) => {
-      const summary = data.data.summary;
-      toast.success(`Синхронизация всех маркетплейсов: ${summary.totalProductsUpdated} товаров, ${summary.totalOrdersUpdated} заказов`);
-      queryClient.invalidateQueries({ queryKey: ['marketplaceIntegrations'] });
-    },
-    onError: (e: any) => toast.error(e?.response?.data?.error?.message || 'Ошибка синхронизации')
-  });
-
-  const integrations: Integration[] = data?.data?.integrations || [];
-
-  const getMarketplaceIcon = (type: string) => {
-    switch (type) {
-      case 'ozon':
-        return '🟠';
-      case 'wildberries':
-        return '🟣';
-      case 'yandex_market':
-        return '🟡';
-      default:
-        return '📦';
+  const warehouseSelect = (i: Integration) => {
+    const list = warehouses[i.id];
+    if (i.type === 'YANDEX_MARKET') return <span className="text-sm text-gray-600">Кампания: {i.campaignId}</span>;
+    if (!list?.length) {
+      return (
+        <span className="text-sm text-gray-600">
+          Склад для остатков: {i.warehouseId ?? <b className="text-amber-700">не выбран</b>} — нажмите «Проверить», чтобы загрузить склады
+        </span>
+      );
     }
-  };
-
-  const getStatusColor = (status: string) => {
-    switch (status) {
-      case 'active':
-        return 'text-green-600 bg-green-100';
-      case 'inactive':
-        return 'text-gray-600 bg-gray-100';
-      case 'error':
-        return 'text-red-600 bg-red-100';
-      default:
-        return 'text-gray-600 bg-gray-100';
-    }
-  };
-
-  const handleCreate = () => {
-    if (!formData.name || !formData.type || !formData.apiKey) {
-      toast.error('Заполните все обязательные поля');
-      return;
-    }
-    createMutation.mutate(formData);
-  };
-
-  const handleEdit = (integration: Integration) => {
-    setEditingIntegration(integration);
-    setFormData({
-      name: integration.name,
-      type: integration.type,
-      apiKey: '',
-      apiSecret: ''
-    });
-    setIsEditModalOpen(true);
-  };
-
-  const handleUpdate = () => {
-    if (!editingIntegration || !formData.name) {
-      toast.error('Заполните все обязательные поля');
-      return;
-    }
-    updateMutation.mutate({
-      id: editingIntegration.id,
-      payload: formData
-    });
-  };
-
-  const handleDelete = (id: string) => {
-    if (window.confirm('Вы уверены, что хотите удалить эту интеграцию?')) {
-      deleteMutation.mutate(id);
-    }
-  };
-
-  if (isLoading) {
     return (
-      <div className="container mx-auto px-4 py-8">
-        <div className="flex items-center justify-center h-64">
-          <div className="animate-spin rounded-full h-32 w-32 border-b-2 border-indigo-600"></div>
-        </div>
-      </div>
+      <label className="text-sm text-gray-700 flex items-center gap-2">
+        Склад для остатков:
+        <select
+          className="input-modern"
+          value={i.warehouseId ?? ''}
+          onChange={(e) => update.mutate({ id: i.id, patch: { warehouseId: e.target.value } })}
+        >
+          <option value="">— выберите —</option>
+          {list.map((w) => (
+            <option key={w.id} value={w.id}>
+              {w.name} ({w.id})
+            </option>
+          ))}
+        </select>
+      </label>
     );
-  }
+  };
+
+  if (isLoading) return <LoadingSpinner size="lg" className="h-64" />;
 
   return (
-    <div className="container mx-auto px-4 py-8">
-      <div className="mb-8">
-        <div className="flex justify-between items-center">
-          <div>
-            <h1 className="text-3xl font-bold text-gray-900 mb-2">Маркетплейсы</h1>
-            <p className="text-gray-600">Подключение и синхронизация с маркетплейсами</p>
-          </div>
-          <div className="flex gap-3">
-            <button
-              onClick={() => syncAllMutation.mutate()}
-              disabled={syncAllMutation.isPending || integrations.length === 0}
-              className="inline-flex items-center px-4 py-2 border border-gray-300 rounded-md shadow-sm text-sm font-medium text-gray-700 bg-white hover:bg-gray-50 disabled:opacity-50"
-            >
-              <ArrowPathIcon className="h-5 w-5 mr-2" />
-              Синхронизировать все
-            </button>
-            <button
-              onClick={() => setIsCreateModalOpen(true)}
-              className="inline-flex items-center px-4 py-2 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700"
-            >
-              <PlusIcon className="h-5 w-5 mr-2" />
-              Добавить маркетплейс
-            </button>
-          </div>
+    <div className="container mx-auto px-4 py-8 space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-3xl font-bold text-gray-900 dark:text-white">Маркетплейсы</h1>
+          <p className="text-gray-600 dark:text-gray-400">
+            Единый остаток выгружается на все подключённые кабинеты. Ключи хранятся в зашифрованном виде.
+          </p>
         </div>
+        <button className="btn-primary" onClick={() => setShowForm((v) => !v)}>
+          {showForm ? 'Отмена' : 'Подключить кабинет'}
+        </button>
       </div>
 
-      {/* Статистика */}
-      {integrations.length > 0 && (
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8">
-          <div className="bg-white p-6 rounded-lg shadow-lg border">
-            <p className="text-sm text-gray-600">Всего интеграций</p>
-            <p className="text-2xl font-bold">{integrations.length}</p>
-          </div>
-          <div className="bg-white p-6 rounded-lg shadow-lg border">
-            <p className="text-sm text-gray-600">Активных</p>
-            <p className="text-2xl font-bold">{integrations.filter(i => i.status === 'active').length}</p>
-          </div>
-          <div className="bg-white p-6 rounded-lg shadow-lg border">
-            <p className="text-sm text-gray-600">Товаров</p>
-            <p className="text-2xl font-bold">{integrations.reduce((sum, i) => sum + i.productsCount, 0)}</p>
-          </div>
-          <div className="bg-white p-6 rounded-lg shadow-lg border">
-            <p className="text-sm text-gray-600">Заказов</p>
-            <p className="text-2xl font-bold">{integrations.reduce((sum, i) => sum + i.ordersCount, 0)}</p>
-          </div>
-        </div>
-      )}
-
-      {/* Список интеграций */}
-      <div className="bg-white rounded-lg shadow-lg border">
-        {integrations.length === 0 ? (
-          <div className="p-12 text-center">
-            <div className="text-gray-400 text-6xl mb-4">📦</div>
-            <h3 className="text-lg font-medium text-gray-900 mb-2">Нет подключенных маркетплейсов</h3>
-            <p className="text-gray-600 mb-6">Подключите маркетплейсы для автоматической синхронизации товаров и заказов</p>
-            <button
-              onClick={() => setIsCreateModalOpen(true)}
-              className="inline-flex items-center px-4 py-2 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700"
-            >
-              <PlusIcon className="h-5 w-5 mr-2" />
-              Добавить первый маркетплейс
+      {showForm && (
+        <form onSubmit={submit} className="modern-card p-6 grid grid-cols-1 md:grid-cols-2 gap-4">
+          <label className="flex flex-col gap-1 text-sm">
+            Маркетплейс
+            <select className="input-modern" value={form.type} onChange={(e) => setForm({ ...emptyForm, type: e.target.value as MarketplaceType })}>
+              {Object.entries(MARKETPLACE_LABEL).map(([k, v]) => (
+                <option key={k} value={k}>
+                  {v}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="flex flex-col gap-1 text-sm">
+            Название
+            <input className="input-modern" value={form.name} placeholder={MARKETPLACE_LABEL[form.type]} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+          </label>
+          {form.type === 'OZON' && (
+            <label className="flex flex-col gap-1 text-sm">
+              Client-Id
+              <input className="input-modern" required value={form.clientId ?? ''} onChange={(e) => setForm({ ...form, clientId: e.target.value })} />
+            </label>
+          )}
+          <label className="flex flex-col gap-1 text-sm">
+            {form.type === 'WILDBERRIES' ? 'Токен API' : 'API-ключ'}
+            <input className="input-modern" required type="password" autoComplete="off" value={form.apiKey} onChange={(e) => setForm({ ...form, apiKey: e.target.value })} />
+          </label>
+          {form.type === 'YANDEX_MARKET' && (
+            <>
+              <label className="flex flex-col gap-1 text-sm">
+                ID кампании (магазина)
+                <input className="input-modern" required value={form.campaignId ?? ''} onChange={(e) => setForm({ ...form, campaignId: e.target.value })} />
+              </label>
+              <label className="flex flex-col gap-1 text-sm">
+                ID кабинета (необязательно)
+                <input className="input-modern" value={form.businessId ?? ''} onChange={(e) => setForm({ ...form, businessId: e.target.value })} />
+              </label>
+            </>
+          )}
+          <p className="md:col-span-2 text-xs text-gray-500">{HINTS[form.type]}</p>
+          <div className="md:col-span-2">
+            <button className="btn-primary" disabled={create.isPending}>
+              {create.isPending ? 'Сохраняем…' : 'Сохранить'}
             </button>
           </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="min-w-full divide-y divide-gray-200">
-              <thead className="bg-gray-50">
-                <tr>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Маркетплейс</th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Статус</th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Товары</th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Заказы</th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Последняя синхронизация</th>
-                  <th className="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Действия</th>
-                </tr>
-              </thead>
-              <tbody className="bg-white divide-y divide-gray-200">
-                {integrations.map((integration) => (
-                  <tr key={integration.id} className="hover:bg-gray-50">
-                    <td className="px-6 py-4 whitespace-nowrap">
-                      <div className="flex items-center">
-                        <span className="text-2xl mr-3">{getMarketplaceIcon(integration.type)}</span>
-                        <div>
-                          <div className="text-sm font-medium text-gray-900">{integration.name}</div>
-                          <div className="text-sm text-gray-500 capitalize">{integration.type}</div>
-                        </div>
-                      </div>
-                    </td>
-                    <td className="px-6 py-4 whitespace-nowrap">
-                      <span className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${getStatusColor(integration.status)}`}>
-                        {integration.status === 'active' ? 'Активна' : 'Неактивна'}
-                      </span>
-                    </td>
-                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                      {integration.productsCount}
-                    </td>
-                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                      {integration.ordersCount}
-                    </td>
-                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                      {integration.lastSync 
-                        ? new Date(integration.lastSync).toLocaleString('ru-RU')
-                        : 'Никогда'
-                      }
-                    </td>
-                    <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
-                      <div className="flex items-center justify-end space-x-2">
-                        <button
-                          onClick={() => testMutation.mutate(integration.id)}
-                          disabled={testMutation.isPending}
-                          className="text-blue-600 hover:text-blue-900 disabled:opacity-50"
-                          title="Тест подключения"
-                        >
-                          <CheckCircleIcon className="h-5 w-5" />
-                        </button>
-                        <button
-                          onClick={() => syncMutation.mutate(integration.id)}
-                          disabled={syncMutation.isPending}
-                          className="text-green-600 hover:text-green-900 disabled:opacity-50"
-                          title="Синхронизировать"
-                        >
-                          <ArrowPathIcon className="h-5 w-5" />
-                        </button>
-                        <button
-                          onClick={() => handleEdit(integration)}
-                          className="text-indigo-600 hover:text-indigo-900"
-                          title="Редактировать"
-                        >
-                          <PencilIcon className="h-5 w-5" />
-                        </button>
-                        <button
-                          onClick={() => handleDelete(integration.id)}
-                          className="text-red-600 hover:text-red-900"
-                          title="Удалить"
-                        >
-                          <TrashIcon className="h-5 w-5" />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-
-      {/* Модальное окно создания */}
-      {isCreateModalOpen && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-          <div className="bg-white rounded-lg shadow-xl max-w-md w-full mx-4">
-            <div className="flex items-center justify-between p-6 border-b">
-              <h3 className="text-lg font-semibold text-gray-900">Добавить маркетплейс</h3>
-              <button
-                onClick={() => setIsCreateModalOpen(false)}
-                className="text-gray-400 hover:text-gray-600"
-              >
-                <XCircleIcon className="h-6 w-6" />
-              </button>
-            </div>
-
-            <div className="p-6 space-y-4">
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Название интеграции *
-                </label>
-                <input
-                  type="text"
-                  value={formData.name}
-                  onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm"
-                  placeholder="Например: Мой Ozon"
-                />
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Маркетплейс *
-                </label>
-                <select
-                  value={formData.type}
-                  onChange={(e) => setFormData({ ...formData, type: e.target.value })}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm"
-                >
-                  <option value="">Выберите маркетплейс</option>
-                  <option value="ozon">Ozon</option>
-                  <option value="wildberries">Wildberries</option>
-                  <option value="yandex_market">Яндекс.Маркет</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  API ключ *
-                </label>
-                <input
-                  type="password"
-                  value={formData.apiKey}
-                  onChange={(e) => setFormData({ ...formData, apiKey: e.target.value })}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm"
-                  placeholder="Введите API ключ"
-                />
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  API секрет
-                </label>
-                <input
-                  type="password"
-                  value={formData.apiSecret}
-                  onChange={(e) => setFormData({ ...formData, apiSecret: e.target.value })}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm"
-                  placeholder="Введите API секрет (если требуется)"
-                />
-              </div>
-            </div>
-
-            <div className="flex items-center justify-end gap-3 p-6 border-t bg-gray-50">
-              <button
-                onClick={() => setIsCreateModalOpen(false)}
-                className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50"
-              >
-                Отмена
-              </button>
-              <button
-                onClick={handleCreate}
-                disabled={createMutation.isPending}
-                className="px-4 py-2 text-sm font-medium text-white bg-indigo-600 border border-transparent rounded-md hover:bg-indigo-700 disabled:opacity-50"
-              >
-                {createMutation.isPending ? 'Создание...' : 'Создать'}
-              </button>
-            </div>
-          </div>
-        </div>
+        </form>
       )}
 
-      {/* Модальное окно редактирования */}
-      {isEditModalOpen && editingIntegration && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-          <div className="bg-white rounded-lg shadow-xl max-w-md w-full mx-4">
-            <div className="flex items-center justify-between p-6 border-b">
-              <h3 className="text-lg font-semibold text-gray-900">Редактировать интеграцию</h3>
-              <button
-                onClick={() => setIsEditModalOpen(false)}
-                className="text-gray-400 hover:text-gray-600"
+      {!integrations?.length && !showForm && <p className="text-gray-500">Кабинеты ещё не подключены.</p>}
+
+      <div className="space-y-4">
+        {integrations?.map((i) => (
+          <div key={i.id} className="modern-card p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
+                  {i.name} <span className="text-sm font-normal text-gray-500">· {MARKETPLACE_LABEL[i.type]}</span>
+                </h2>
+                <p className="text-xs text-gray-500">
+                  Ключ {i.apiKey}
+                  {i.clientId ? `, Client-Id ${i.clientId}` : ''} · связано товаров: {i.linkedProducts ?? 0}
+                  {i.apiKeyExpiresAt ? ` · ключ действует до ${new Date(i.apiKeyExpiresAt).toLocaleDateString('ru-RU')}` : ''}
+                </p>
+              </div>
+              <span
+                className={`text-xs px-2 py-1 rounded-full ${
+                  i.status === 'ACTIVE' ? 'bg-green-100 text-green-800' : i.status === 'ERROR' ? 'bg-red-100 text-red-800' : 'bg-gray-100 text-gray-600'
+                }`}
               >
-                <XCircleIcon className="h-6 w-6" />
-              </button>
+                {i.status === 'ACTIVE' ? 'Активна' : i.status === 'ERROR' ? 'Ошибка' : 'Отключена'}
+              </span>
             </div>
 
-            <div className="p-6 space-y-4">
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Название интеграции *
-                </label>
-                <input
-                  type="text"
-                  value={formData.name}
-                  onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm"
-                />
-              </div>
+            {warehouseSelect(i)}
 
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  API ключ
-                </label>
-                <input
-                  type="password"
-                  value={formData.apiKey}
-                  onChange={(e) => setFormData({ ...formData, apiKey: e.target.value })}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm"
-                  placeholder="Оставьте пустым, чтобы не изменять"
-                />
-              </div>
+            <label className="text-sm text-gray-700 flex items-center gap-2">
+              Вес канала (для пропорционального распределения):
+              <input
+                type="number"
+                min={0}
+                step={0.5}
+                className="input-modern w-24"
+                defaultValue={i.stockWeight}
+                onBlur={(e) => Number(e.target.value) !== i.stockWeight && update.mutate({ id: i.id, patch: { stockWeight: Number(e.target.value) } })}
+              />
+            </label>
 
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  API секрет
-                </label>
-                <input
-                  type="password"
-                  value={formData.apiSecret}
-                  onChange={(e) => setFormData({ ...formData, apiSecret: e.target.value })}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm"
-                  placeholder="Оставьте пустым, чтобы не изменять"
-                />
-              </div>
-            </div>
+            {i.lastError && <p className="text-sm text-red-700 bg-red-50 rounded p-2 whitespace-pre-line">{i.lastError}</p>}
+            <p className="text-xs text-gray-500">{i.lastSyncAt ? `Последняя синхронизация: ${new Date(i.lastSyncAt).toLocaleString('ru-RU')}` : 'Синхронизаций ещё не было'}</p>
 
-            <div className="flex items-center justify-end gap-3 p-6 border-t bg-gray-50">
-              <button
-                onClick={() => setIsEditModalOpen(false)}
-                className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50"
-              >
-                Отмена
+            <div className="flex flex-wrap gap-2">
+              <button className="btn-secondary" disabled={test.isPending} onClick={() => test.mutate(i.id)}>
+                Проверить
+              </button>
+              <button className="btn-primary" disabled={sync.isPending} onClick={() => sync.mutate(i.id)}>
+                {sync.isPending && sync.variables === i.id ? 'Синхронизация…' : 'Синхронизировать'}
               </button>
               <button
-                onClick={handleUpdate}
-                disabled={updateMutation.isPending}
-                className="px-4 py-2 text-sm font-medium text-white bg-indigo-600 border border-transparent rounded-md hover:bg-indigo-700 disabled:opacity-50"
+                className="btn-secondary"
+                onClick={() => update.mutate({ id: i.id, patch: { status: i.status === 'INACTIVE' ? 'ACTIVE' : 'INACTIVE' } })}
               >
-                {updateMutation.isPending ? 'Сохранение...' : 'Сохранить'}
+                {i.status === 'INACTIVE' ? 'Включить' : 'Приостановить'}
+              </button>
+              <button className="btn-error" onClick={() => window.confirm(`Удалить интеграцию «${i.name}»?`) && remove.mutate(i.id)}>
+                Удалить
               </button>
             </div>
           </div>
+        ))}
+      </div>
+
+      {lastReport && (
+        <div className="modern-card p-5 text-sm">
+          <h3 className="font-semibold mb-2">Отчёт последней синхронизации ({MARKETPLACE_LABEL[lastReport.marketplace] ?? lastReport.marketplace})</h3>
+          <p>
+            Сопоставлено карточек: {lastReport.productsLinked} (новых товаров: {lastReport.productsCreated}); заказов: {lastReport.ordersImported}; движений
+            остатка: {lastReport.stockMovements}; выгружено остатков: {lastReport.stocksPushed}
+          </p>
+          {lastReport.errors.length > 0 && (
+            <ul className="mt-2 list-disc pl-5 text-red-700">
+              {lastReport.errors.slice(0, 10).map((e, idx) => (
+                <li key={idx}>{e}</li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
     </div>

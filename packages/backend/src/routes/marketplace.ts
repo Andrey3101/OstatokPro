@@ -1,69 +1,28 @@
 import { Router } from 'express';
-import { marketplaceController } from '../controllers/marketplaceController';
+import { marketplaceController as c } from '../controllers/marketplaceController';
 import { authMiddleware } from '../middleware/authMiddleware';
-// import { validationMiddleware } from '../middleware/validation';
+import { marketplaceRateLimit } from '../middleware/rateLimit';
+import { asyncHandler } from '../utils/asyncHandler';
+import { requireActivePlan } from '../billing/access';
+
+const active = asyncHandler(requireActivePlan);
 
 const router = Router();
+const admin = authMiddleware.requireRole(['ADMIN', 'MANAGER']);
 
-// Тестовый endpoint без аутентификации
-router.get('/test', (_req, res) => {
-  try {
-    res.json({
-      success: true,
-      message: 'Marketplace API routes are working',
-      timestamp: new Date().toISOString(),
-      availableEndpoints: [
-        'GET /api/marketplace/ - Get integrations',
-        'POST /api/marketplace/ - Create integration',
-        'GET /api/marketplace/:id - Get integration by ID',
-        'PUT /api/marketplace/:id - Update integration',
-        'DELETE /api/marketplace/:id - Delete integration',
-        'POST /api/marketplace/:id/test - Test connection',
-        'POST /api/marketplace/:id/sync - Sync data',
-        'POST /api/marketplace/sync-all - Sync all',
-        'GET /api/marketplace/stats - Get stats'
-      ],
-      supportedMarketplaces: ['OZON', 'WILDBERRIES', 'YANDEX_MARKET']
-    });
-  } catch (error) {
-    res.status(500).json({
-      success: false,
-      error: {
-        message: 'Internal server error',
-        code: 'INTERNAL_ERROR'
-      }
-    });
-  }
-});
-
-// Применяем аутентификацию к остальным маршрутам
 router.use(authMiddleware.authenticate);
 
-// Получение списка интеграций с маркетплейсами
-router.get('/', marketplaceController.getMarketplaceIntegrations);
+// статические пути — до /:id
+router.get('/', asyncHandler(c.list));
+router.get('/stats', asyncHandler(c.stats));
+router.post('/', admin, asyncHandler(c.create));
+router.post('/sync-all', admin, active, marketplaceRateLimit, asyncHandler(c.syncAll));
+router.post('/push-stocks', admin, active, marketplaceRateLimit, asyncHandler(c.pushStocks));
 
-// Получение интеграции по ID
-router.get('/:id', marketplaceController.getMarketplaceIntegrationById);
+router.get('/:id', asyncHandler(c.get));
+router.put('/:id', admin, asyncHandler(c.update));
+router.delete('/:id', admin, asyncHandler(c.remove));
+router.post('/:id/test', admin, marketplaceRateLimit, asyncHandler(c.test));
+router.post('/:id/sync', admin, active, marketplaceRateLimit, asyncHandler(c.sync));
 
-// Создание новой интеграции
-router.post('/', marketplaceController.createMarketplaceIntegration);
-
-// Обновление интеграции
-router.put('/:id', marketplaceController.updateMarketplaceIntegration);
-
-// Удаление интеграции
-router.delete('/:id', marketplaceController.deleteMarketplaceIntegration);
-
-// Тестирование подключения к маркетплейсу
-router.post('/:id/test', marketplaceController.testMarketplaceConnection);
-
-// Синхронизация данных с маркетплейсом
-router.post('/:id/sync', marketplaceController.syncMarketplaceData);
-
-// Полная синхронизация всех маркетплейсов
-router.post('/sync-all', marketplaceController.syncAllMarketplaces);
-
-// Получение статистики по маркетплейсам
-router.get('/stats', marketplaceController.getMarketplaceStats);
-
-export default router; 
+export default router;

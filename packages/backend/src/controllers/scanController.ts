@@ -1,5 +1,4 @@
 import { Request, Response } from 'express';
-import { PrismaClient } from '@prisma/client';
 import { logger } from '../utils/logger';
 import { BarcodeScanService } from '../services/barcodeScanService';
 import { scanSchemas } from '../utils/validationSchemas';
@@ -10,7 +9,7 @@ import { cache, CACHE_TTL } from '../utils/cache';
 //type ScanSessionType = Awaited<ReturnType<PrismaClient['scanSession']['findMany']>>[0];
 //type ScannerType = Awaited<ReturnType<PrismaClient['scanner']['findMany']>>[0];
 
-const prisma = new PrismaClient();
+import { prisma } from '../database/connection';
 
 export const scanController = {
   // Создать новую сессию сканирования
@@ -23,7 +22,7 @@ export const scanController = {
         });
       }
 
-      const { name, description, warehouseId, type = 'INVENTORY' } = req.body;
+      const { name, description, warehouseId, type = 'RECEIVING' } = scanSchemas.createSession.parse(req.body);
 
       if (!name) {
         return res.status(400).json({
@@ -68,6 +67,9 @@ export const scanController = {
         }
       });
     } catch (error) {
+      if (error instanceof Error && error.name === 'ZodError') {
+        return res.status(400).json({ success: false, error: { message: 'Некорректные параметры сессии', details: (error as any).issues } });
+      }
       logger.error('Create scan session error:', error);
       return res.status(500).json({
         success: false,
@@ -190,8 +192,13 @@ export const scanController = {
         });
       }
 
+      // Инвентаризация: фактические количества становятся остатком
+      if (session.type === 'INVENTORY') {
+        await BarcodeScanService.completeInventorySession(session.id, req.user.userId);
+      }
+
       const updatedSession = await prisma.scanSession.update({
-        where: { id },
+        where: { id: session.id },
         data: {
           status: 'COMPLETED',
           completedAt: new Date()
@@ -247,22 +254,9 @@ export const scanController = {
       );
 
       if (!result.success) {
-        return res.status(400).json({
+        return res.status(result.errorCode === 'SESSION_NOT_FOUND' || result.errorCode === 'PRODUCT_NOT_FOUND' ? 404 : 400).json({
           success: false,
-          error: { message: result.message }
-        });
-      }
-
-      // Создаем запись результата сканирования
-      // Проверяем существование сессии
-      const scanResult = await prisma.scanSession.findUnique({
-        where: { id: sessionId }
-      });
-
-      if (!scanResult) {
-        return res.status(404).json({
-          success: false,
-          error: { message: 'Scan session not found' }
+          error: { message: result.message, code: result.errorCode }
         });
       }
 
@@ -272,9 +266,11 @@ export const scanController = {
           id: `scan_${Date.now()}`,
           scanData: barcode,
           scanType: 'barcode',
-          productId: result.product?.id,
-          productName: result.product?.name,
-          quantity,
+          productId: result.product.id,
+          productName: result.product.name,
+          quantity: result.quantity,
+          quantityAfter: result.quantityAfter,
+          isMarkingCode: result.isMarkingCode,
           sessionId,
           createdAt: new Date().toISOString()
         }

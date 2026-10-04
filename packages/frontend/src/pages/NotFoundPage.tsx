@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Home, ArrowLeft, Search, AlertTriangle } from 'lucide-react';
+import { HomeIcon, ArrowLeftIcon, MagnifyingGlassIcon, ExclamationTriangleIcon } from '@heroicons/react/24/outline';
 
 export const NotFoundPage: React.FC = () => {
   const navigate = useNavigate();
@@ -20,7 +20,7 @@ export const NotFoundPage: React.FC = () => {
         <div className="mb-8">
           <div className="relative">
             <div className="w-32 h-32 mx-auto bg-gradient-to-br from-red-100 to-red-200 dark:from-red-900/20 dark:to-red-800/20 rounded-full flex items-center justify-center">
-              <AlertTriangle className="w-16 h-16 text-red-500 dark:text-red-400" />
+              <ExclamationTriangleIcon className="w-16 h-16 text-red-500 dark:text-red-400" />
             </div>
             <div className="absolute -top-2 -right-2 w-8 h-8 bg-red-500 rounded-full flex items-center justify-center">
               <span className="text-white text-sm font-bold">4</span>
@@ -47,7 +47,7 @@ export const NotFoundPage: React.FC = () => {
         {/* Поиск */}
         <div className="mb-8">
           <div className="relative max-w-sm mx-auto">
-            <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 w-5 h-5" />
+            <MagnifyingGlassIcon className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 w-5 h-5" />
             <input
               type="text"
               placeholder="Поиск по сайту..."
@@ -62,7 +62,7 @@ export const NotFoundPage: React.FC = () => {
             onClick={goHome}
             className="w-full bg-blue-600 hover:bg-blue-700 text-white font-medium py-3 px-6 rounded-lg transition-colors duration-200 flex items-center justify-center space-x-2"
           >
-            <Home className="w-5 h-5" />
+            <HomeIcon className="w-5 h-5" />
             <span>На главную</span>
           </button>
           
@@ -70,7 +70,7 @@ export const NotFoundPage: React.FC = () => {
             onClick={goBack}
             className="w-full bg-gray-100 hover:bg-gray-200 dark:bg-gray-700 dark:hover:bg-gray-600 text-gray-700 dark:text-gray-300 font-medium py-3 px-6 rounded-lg transition-colors duration-200 flex items-center justify-center space-x-2"
           >
-            <ArrowLeft className="w-5 h-5" />
+            <ArrowLeftIcon className="w-5 h-5" />
             <span>Назад</span>
           </button>
         </div>
@@ -112,7 +112,7 @@ export const NotFoundPage: React.FC = () => {
         <div className="mt-8 text-sm text-gray-500 dark:text-gray-400">
           <p>Нужна помощь? Обратитесь в</p>
           <Link
-            to="/support"
+            to="/dashboard"
             className="text-blue-600 dark:text-blue-400 hover:underline"
           >
             службу поддержки

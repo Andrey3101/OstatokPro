@@ -1,31 +1,15 @@
 import { Router } from 'express';
-import { notificationController } from '../controllers/notificationController';
+import { notificationController as c } from '../controllers/notificationController';
 import { authMiddleware } from '../middleware/authMiddleware';
+import { asyncHandler } from '../utils/asyncHandler';
 
 const router = Router();
-
-// Применяем аутентификацию ко всем маршрутам
 router.use(authMiddleware.authenticate);
 
-// Получение списка уведомлений
-router.get('/', notificationController.getNotifications);
+router.get('/', asyncHandler(c.list));
+router.get('/unread', asyncHandler(c.list));
+router.post('/read-all', asyncHandler(c.markAllRead));
+router.patch('/:id/read', asyncHandler(c.markRead));
+router.delete('/:id', asyncHandler(c.remove));
 
-// Получение уведомления по ID
-router.get('/:id', notificationController.getNotificationById);
-
-// Создание нового уведомления
-router.post('/', notificationController.createNotification);
-
-// Обновление уведомления
-router.put('/:id', notificationController.updateNotification);
-
-// Удаление уведомления
-router.delete('/:id', notificationController.deleteNotification);
-
-// Отметка уведомления как прочитанного
-router.patch('/:id/read', notificationController.markAsRead);
-
-// Получение непрочитанных уведомлений
-router.get('/unread/list', notificationController.getUnreadNotifications);
-
-export default router; 
+export default router;

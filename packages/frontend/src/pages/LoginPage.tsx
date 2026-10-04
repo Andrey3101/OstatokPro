@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { useAuth } from "../contexts/AuthContext";
+import { getErrorMessage } from "../services/apiClient";
 import { toast } from "react-hot-toast";
 
 const LoginPage: React.FC = () => {
@@ -27,8 +28,8 @@ const LoginPage: React.FC = () => {
       await login(email, password);
       toast.success("Вход выполнен успешно");
       navigate(from, { replace: true });
-    } catch (error: any) {
-      toast.error(error?.message || "Ошибка входа");
+    } catch (error) {
+      toast.error(getErrorMessage(error, "Ошибка входа"));
     } finally {
       setIsLoading(false);
     }

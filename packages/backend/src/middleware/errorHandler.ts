@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { logger } from '../utils/logger';
+import { config } from '../config';
 
 export interface ApiError extends Error {
   statusCode?: number;
@@ -77,7 +78,7 @@ export const errorHandler = {
       error: {
         message: 'Internal server error',
         code: 'INTERNAL_ERROR',
-        details: process.env['NODE_ENV'] === 'development' ? error?.message : undefined
+        details: config.nodeEnv === 'development' ? error?.message : undefined
       }
     };
   }
@@ -112,6 +113,14 @@ export const errorMiddleware = (
         details: error.details
       }
     };
+  } else if ((error as any).type === 'entity.parse.failed') {
+    errorResponse = { statusCode: 400, success: false, error: { message: 'Некорректный JSON', code: 'BAD_JSON' } };
+  } else if ((error as any).code === 'P2002') {
+    errorResponse = errorHandler.conflictError('Запись с такими данными уже существует');
+  } else if ((error as any).code === 'P2025') {
+    errorResponse = errorHandler.notFoundError('Запись');
+  } else if (error.name === 'ZodError') {
+    errorResponse = errorHandler.validationError({ details: (error as any).issues });
   } else if (error.name === 'ValidationError') {
     // Ошибки валидации
     errorResponse = errorHandler.validationError(error);

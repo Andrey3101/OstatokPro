@@ -1,31 +1,20 @@
 {
   "name": "@ostatokpro/shared",
-  "version": "1.0.0",
-  "description": "Общие типы и утилиты для OstatokPro",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Общие типы и расчётные модули OstatokPro (юнит-экономика, планирование остатков)",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
+  "files": ["dist"],
   "scripts": {
-    "build": "tsc",
-    "dev": "tsc --watch",
-    "clean": "rimraf dist",
-    "prebuild": "npm run clean",
-    "lint": "eslint src/**/*.ts"
+    "build": "tsc -p tsconfig.json",
+    "dev": "tsc -p tsconfig.json --watch",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "zod": "^3.22.4"
+    "zod": "^3.25.76"
   },
   "devDependencies": {
-    "@types/node": "^20.10.0",
-    "@typescript-eslint/eslint-plugin": "^7.18.0",
-    "@typescript-eslint/parser": "^7.18.0",
-    "eslint": "^8.57.1",
-    "rimraf": "^5.0.5",
-    "typescript": "^5.2.2"
-  },
-  "peerDependencies": {
-    "zod": "^3.22.4"
-  },
-  "files": [
-    "dist/**/*"
-  ]
+    "typescript": "~5.9.2"
+  }
 }

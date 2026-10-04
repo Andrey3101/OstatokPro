@@ -1,107 +1,75 @@
-﻿import { apiClient } from "./apiClient";
-import {
-  User,
-  Company,
-  AuthTokens,
-  ApiResponse
-} from "@ostatokpro/shared";
+import { apiClient, ApiResponse, tokenStore } from './apiClient';
 
-// Local types
-export interface LoginRequest {
+export interface AuthUser {
+  id: string;
   email: string;
-  password: string;
+  name: string | null;
+  role: 'ADMIN' | 'MANAGER' | 'EMPLOYEE' | 'VIEWER';
+  status: string;
+  companyId: string | null;
+  subscription: 'FREE' | 'BASIC' | 'PRO' | 'ENTERPRISE';
+  subscriptionExpiresAt: string | null;
+  telegramConnected: boolean;
+  createdAt: string;
+  company: { id: string; name: string; taxRegime: string; vatRate: number; stockSyncMode: string } | null;
 }
 
 export interface RegisterRequest {
   email: string;
   password: string;
-  firstName: string;
-  lastName: string;
-  organizationType?: string;
+  name: string;
   companyName?: string;
+  acceptTerms: true;
 }
 
-export interface UpdateProfileRequest {
-  firstName?: string;
-  lastName?: string;
-  email?: string;
-}
-
-export interface ChangePasswordRequest {
-  currentPassword: string;
-  newPassword: string;
-}
-
-export interface SwitchCompanyRequest {
-  companyId: string;
-}
-
-// Response types using shared ApiResponse
-export type AuthResponse = ApiResponse<{
-  user: User;
-  company: Company;
-  accessToken: string;
-  refreshToken: string;
-}>;
-
-export type UserResponse = ApiResponse<User>;
-export type CompanyResponse = ApiResponse<Company>;
-export type SwitchCompanyResponse = ApiResponse<{
-  user: User;
-  company: Company;
-}>;
+type AuthPayload = { user: AuthUser; accessToken: string; refreshToken: string };
 
 export const authService = {
-  async login(data: LoginRequest): Promise<AuthResponse> {
-    return apiClient.post('/auth/login', data);
+  async login(email: string, password: string): Promise<AuthUser> {
+    const { data } = await apiClient.post<ApiResponse<AuthPayload>>('/auth/login', { email, password });
+    tokenStore.set(data.data);
+    return data.data.user;
   },
 
-  async register(data: RegisterRequest): Promise<AuthResponse> {
-    return apiClient.post('/auth/register', data);
+  async register(payload: RegisterRequest): Promise<AuthUser> {
+    const { data } = await apiClient.post<ApiResponse<AuthPayload>>('/auth/register', payload);
+    tokenStore.set(data.data);
+    return data.data.user;
   },
 
-  async logout(): Promise<ApiResponse<void>> {
-    return apiClient.post('/auth/logout');
-  },
-
-  async getCurrentUser(): Promise<UserResponse> {
-    return apiClient.get('/auth/me');
-  },
-
-  async getCompany(): Promise<CompanyResponse> {
-    return apiClient.get('/auth/company');
-  },
-
-  async updateProfile(data: UpdateProfileRequest): Promise<UserResponse> {
-    return apiClient.put('/auth/profile', data);
-  },
-
-  async changePassword(data: ChangePasswordRequest): Promise<ApiResponse<void>> {
-    return apiClient.put('/auth/password', data);
-  },
-
-  async switchCompany(data: SwitchCompanyRequest): Promise<SwitchCompanyResponse> {
-    return apiClient.post('/auth/switch-company', data);
-  },
-
-  async refreshToken(): Promise<ApiResponse<AuthTokens>> {
-    const refreshToken = localStorage.getItem('refreshToken');
-    if (!refreshToken) {
-      throw new Error('No refresh token available');
+  async logout(): Promise<void> {
+    try {
+      await apiClient.post('/auth/logout');
+    } finally {
+      tokenStore.clear();
     }
-    return apiClient.post('/auth/refresh', { refreshToken });
   },
 
-  async forgotPassword(email: string): Promise<ApiResponse<{ message: string }>> {
-    const response = await apiClient.post("/auth/forgot-password", { email });
-    return response.data;
+  async me(): Promise<AuthUser> {
+    const { data } = await apiClient.get<ApiResponse<AuthUser>>('/auth/me');
+    return data.data;
   },
 
-  async resetPassword(token: string, password: string): Promise<ApiResponse<{ message: string }>> {
-    const response = await apiClient.post("/auth/reset-password", { token, password });
-    return response.data;
-  }
+  async updateProfile(payload: { name?: string; email?: string }): Promise<AuthUser> {
+    const { data } = await apiClient.put<ApiResponse<AuthUser>>('/auth/profile', payload);
+    return data.data;
+  },
+
+  async updateCompany(payload: { name?: string; inn?: string; taxRegime?: string; vatRate?: number; stockSyncMode?: string }) {
+    const { data } = await apiClient.put('/auth/company', payload);
+    return data.data;
+  },
+
+  async changePassword(currentPassword: string, newPassword: string): Promise<void> {
+    await apiClient.put('/auth/password', { currentPassword, newPassword });
+  },
+
+  async forgotPassword(email: string): Promise<string> {
+    const { data } = await apiClient.post<ApiResponse<{ message: string }>>('/auth/forgot-password', { email });
+    return data.data.message;
+  },
+
+  async resetPassword(token: string, newPassword: string): Promise<void> {
+    await apiClient.post('/auth/reset-password', { token, newPassword });
+  },
 };
-
-// Re-export types for convenience
-export type { User, Company, AuthTokens };

@@ -1,510 +1,171 @@
-import { PrismaClient } from '@prisma/client';
+import { Prisma } from '@prisma/client';
+import { prisma } from '../database/connection';
 import { logger } from '../utils/logger';
+import { applyStockChange, setStock, StockReason } from './stockService';
+import { pushStocks } from './marketplaceSyncService';
 
-const prisma = new PrismaClient();
+/**
+ * Сканирование штрихкодов и кодов маркировки → изменение единого остатка →
+ * автоматическая выгрузка остатка на все подключённые маркетплейсы.
+ */
+
+export type ScanSessionType = 'RECEIVING' | 'SHIPPING' | 'RETURN' | 'WRITE_OFF' | 'INVENTORY';
+
+/** Влияние одного скана на остаток для каждого типа сессии. */
+const SESSION_EFFECT: Record<string, { sign: 1 | -1; reason: StockReason } | undefined> = {
+  RECEIVING: { sign: 1, reason: 'RECEIVING' },
+  SHIPPING: { sign: -1, reason: 'SALE' },
+  RETURN: { sign: 1, reason: 'RETURN' },
+  WRITE_OFF: { sign: -1, reason: 'WRITE_OFF' },
+  // INVENTORY: количество накапливается в сессии и применяется при завершении (см. completeInventorySession)
+};
+
+export interface ParsedCode {
+  raw: string;
+  /** Штрихкод для поиска товара (EAN-13/EAN-8/UPC или исходная строка) */
+  barcode: string;
+  gtin?: string;
+  serial?: string;
+  /** Код маркировки «Честный знак» (DataMatrix: 01<GTIN>21<serial>…) */
+  isMarkingCode: boolean;
+  checksumValid: boolean | null;
+}
+
+/** Контрольная цифра GTIN (EAN-8, UPC-A, EAN-13, GTIN-14): веса 3/1 справа налево. */
+export function isValidGtin(code: string): boolean {
+  if (!/^\d{8}$|^\d{12,14}$/.test(code)) return false;
+  const digits = code.split('').map(Number);
+  const check = digits.pop()!;
+  const sum = digits.reverse().reduce((acc, d, i) => acc + d * (i % 2 === 0 ? 3 : 1), 0);
+  return (10 - (sum % 10)) % 10 === check;
+}
+
+/** Разбор отсканированной строки: обычный штрихкод или код маркировки. */
+export function parseScannedCode(raw: string): ParsedCode {
+  const code = raw.trim();
+  const dm = /^(?:\]d2)?01(\d{14})21([\x21-\x7e]{1,20}?)(?:\x1d|$)/.exec(code);
+  if (dm) {
+    const gtin = dm[1]!;
+    // В карточках товаров обычно хранится EAN-13 — GTIN-14 без ведущего нуля
+    const barcode = gtin.startsWith('0') ? gtin.slice(1) : gtin;
+    return { raw: code, barcode, gtin, serial: dm[2]!, isMarkingCode: true, checksumValid: isValidGtin(gtin) };
+  }
+  const numeric = /^\d+$/.test(code);
+  return { raw: code, barcode: code, isMarkingCode: false, checksumValid: numeric ? isValidGtin(code) : null };
+}
+
+function schedulePush(userId: string, productIds: string[]) {
+  pushStocks(userId, productIds).catch((e) => logger.warn('Фоновая выгрузка остатков не удалась', { error: (e as Error).message }));
+}
 
 export class BarcodeScanService {
-  // Обработка отсканированного штрих-кода
-  static async processScannedBarcode(
-    barcode: string, 
-    sessionId: string, 
-    userId: string,
-    location?: string,
-    quantity: number = 1
-  ): Promise<any> {
-    try {
-      logger.info(`Processing scanned barcode: ${barcode} for session: ${sessionId}`);
-      
-      // Поиск товара по штрих-коду
-      const product = await prisma.product.findFirst({
-        where: { userId, barcode }
-      });
-      
-      // Если товар не найден, возвращаем ошибку
-      if (!product) {
-        logger.warn(`Product not found for barcode: ${barcode}`);
-        return {
-          success: false,
-          barcode,
-          message: 'Товар не найден в системе. Создайте товар вручную перед сканированием.',
-          product: null,
-          errorCode: 'PRODUCT_NOT_FOUND'
-        };
-      }
-      
-      // Обновление количества товара в инвентаре
-      await this.updateProductInventory(product.id, quantity, userId);
-      
-      // Обновление сессии сканирования
-      const session = await prisma.scanSession.findUnique({
-        where: { id: sessionId, userId }
-      });
-      
-      if (session && session.status === 'ACTIVE') {
-        const scannedItems = session.scannedItems as any[];
-        const newItem = {
-          barcode,
-          productId: product.id,
-          productName: product.name,
-          quantity,
-          scannedAt: new Date(),
-          location
-        };
-        
-        scannedItems.push(newItem);
-        
-        await prisma.scanSession.update({
-          where: { id: sessionId },
-          data: { scannedItems }
-        });
-        
-        logger.info(`Added item to scan session: ${product.name} (${quantity})`);
-      }
-      
-      // Обновление остатков (если это приемка)
-      if (session?.type === 'RECEIVING') {
-        await this.updateInventoryOnReceiving(product.id, quantity, userId);
-      }
-      
-      // Синхронизируем с маркетплейсами для всех типов сканирования
-      await this.syncWithMarketplaces(product.id);
-      
+  static async processScannedBarcode(rawCode: string, sessionId: string, userId: string, location?: string, quantity = 1) {
+    const parsed = parseScannedCode(rawCode);
+    if (parsed.checksumValid === false) {
+      return { success: false as const, barcode: parsed.raw, message: 'Неверная контрольная цифра штрихкода', errorCode: 'INVALID_CHECKSUM' };
+    }
+
+    const session = await prisma.scanSession.findFirst({ where: { id: sessionId, userId } });
+    if (!session) return { success: false as const, barcode: parsed.raw, message: 'Сессия не найдена', errorCode: 'SESSION_NOT_FOUND' };
+    if (session.status !== 'ACTIVE') return { success: false as const, barcode: parsed.raw, message: 'Сессия завершена', errorCode: 'SESSION_CLOSED' };
+
+    const candidates = [parsed.barcode, ...(parsed.gtin ? [parsed.gtin] : [])];
+    const product = await prisma.product.findFirst({ where: { userId, barcode: { in: candidates } } });
+    if (!product) {
       return {
-        success: true,
-        barcode,
-        product,
-        quantity,
-        location,
-        message: 'Штрих-код успешно обработан'
+        success: false as const,
+        barcode: parsed.barcode,
+        message: 'Товар не найден. Создайте товар или синхронизируйте карточки маркетплейсов.',
+        errorCode: 'PRODUCT_NOT_FOUND',
       };
-      
-    } catch (error) {
-      logger.error('Error processing scanned barcode:', error);
-      throw new Error('Ошибка обработки штрих-кода');
     }
-  }
-  
-  // Обновление остатков при приемке
-  private static async updateInventoryOnReceiving(productId: string, quantity: number, userId: string): Promise<void> {
-    try {
-      const inventory = await prisma.inventory.findUnique({
-        where: { productId }
-      });
-      
-      if (inventory) {
-        await prisma.inventory.update({
-          where: { productId },
-          data: {
-            quantity: inventory.quantity + quantity,
-            availableQuantity: inventory.availableQuantity + quantity,
-            lastUpdated: new Date()
-          }
-        });
-      } else {
-        await (prisma.inventory as any).create({
-          data: {
-            productId,
-            userId,
-            quantity,
-            availableQuantity: quantity,
-            reservedQuantity: 0
-          }
-        });
+
+    // Один код маркировки нельзя провести дважды в одной сессии
+    const items = (session.scannedItems as Array<Record<string, unknown>>) ?? [];
+    if (parsed.isMarkingCode && items.some((i) => i['markingCode'] === parsed.raw)) {
+      return { success: false as const, barcode: parsed.barcode, message: 'Этот код маркировки уже отсканирован', errorCode: 'DUPLICATE_MARKING_CODE' };
+    }
+    const qty = parsed.isMarkingCode ? 1 : quantity; // код маркировки — всегда одна единица
+
+    const effect = SESSION_EFFECT[session.type];
+    let quantityAfter: number | undefined;
+    await prisma.$transaction(async (tx) => {
+      if (effect) {
+        quantityAfter = await applyStockChange(
+          { userId, productId: product.id, delta: effect.sign * qty, reason: effect.reason, source: 'SCAN', refId: session.id },
+          tx,
+        );
       }
-      
-      logger.info(`Updated inventory for product ${productId}: +${quantity}`);
-    } catch (error) {
-      logger.error('Error updating inventory:', error);
-    }
-  }
-  
-  // Валидация штрих-кода
-  static validateBarcode(barcode: string): boolean {
-    // Проверка формата штрих-кода
-    if (!barcode || barcode.length < 3) {
-      return false;
-    }
-    
-    // Проверка на числовые штрих-коды (EAN, UPC)
-    if (/^\d{8,13}$/.test(barcode)) {
-      return this.validateEAN(barcode);
-    }
-    
-    // Проверка на алфавитно-цифровые (Code 128, Code 39)
-    if (/^[A-Z0-9\-_]{3,20}$/i.test(barcode)) {
-      return true;
-    }
-    
-    return false;
-  }
-  
-  // Валидация EAN штрих-кода
-  private static validateEAN(barcode: string): boolean {
-    if (barcode.length !== 8 && barcode.length !== 13) {
-      return false;
-    }
-    
-    // Проверка контрольной суммы
-    const digits = barcode.split('').map(Number);
-    const checkDigit = digits.pop()!;
-    
-    let sum = 0;
-    for (let i = 0; i < digits.length; i++) {
-      const value = digits[i] ?? 0;
-      sum += value * (i % 2 === 0 ? 1 : 3);
-    }
-    
-    const calculatedCheckDigit = (10 - (sum % 10)) % 10;
-    return checkDigit === calculatedCheckDigit;
-  }
-  
-  // Получение статистики сканирования
-  static async getScanStatistics(userId: string, period: string = 'today'): Promise<any> {
-    try {
-      const now = new Date();
-      let startDate: Date;
-      
-      switch (period) {
-        case 'today':
-          startDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-          break;
-        case 'week':
-          startDate = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-          break;
-        case 'month':
-          startDate = new Date(now.getFullYear(), now.getMonth(), 1);
-          break;
-        default:
-          startDate = new Date(now.getTime() - 24 * 60 * 60 * 1000);
-      }
-      
-      const sessions = await prisma.scanSession.findMany({
-        where: {
-          userId,
-          startedAt: { gte: startDate }
-        }
+      items.push({
+        barcode: parsed.barcode,
+        ...(parsed.isMarkingCode ? { markingCode: parsed.raw, gtin: parsed.gtin, serial: parsed.serial } : {}),
+        productId: product.id,
+        productName: product.name,
+        quantity: qty,
+        location: location ?? null,
+        scannedAt: new Date().toISOString(),
       });
-      
-      let totalScanned = 0;
-      let totalProducts = 0;
-      const productsCount: Record<string, number> = {};
-      
-      sessions.forEach((session: any) => {
-        const items = session.scannedItems as any[];
-        totalScanned += items.length;
-        
-        items.forEach((item: any) => {
-          if (item.productId) {
-            productsCount[item.productId] = (productsCount[item.productId] || 0) + item.quantity;
-          }
-        });
-      });
-      
-      totalProducts = Object.keys(productsCount).length;
-      
-      return {
-        totalSessions: sessions.length,
-        totalScanned,
-        totalProducts,
-        productsCount,
-        period
-      };
-      
-    } catch (error) {
-      logger.error('Error getting scan statistics:', error);
-      throw new Error('Ошибка получения статистики сканирования');
-    }
-  }
-  
-  // Экспорт данных сканирования
-  static async exportScanData(userId: string, sessionId?: string): Promise<any> {
-    try {
-      const where: any = { userId };
-      if (sessionId) {
-        where.id = sessionId;
-      }
-      
-      const sessions = await prisma.scanSession.findMany({
-        where,
-        include: {
-          scanner: true
-        },
-        orderBy: { startedAt: 'desc' }
-      });
-      
-      return sessions.map((session: any) => ({
-        id: session.id,
-        type: session.type,
-        status: session.status,
-        startedAt: session.startedAt,
-        completedAt: session.completedAt,
-        scanner: session.scanner?.name || 'Не указан',
-        scannedItems: session.scannedItems,
-        totalItems: (session.scannedItems as any[]).length
-      }));
-      
-    } catch (error) {
-      logger.error('Error exporting scan data:', error);
-      throw new Error('Ошибка экспорта данных сканирования');
-    }
-  }
-
-  // Синхронизация с маркетплейсами
-  private static async syncWithMarketplaces(productId: string): Promise<void> {
-    try {
-      // Получаем информацию о товаре и его интеграциях
-      const product = await prisma.product.findUnique({
-        where: { id: productId },
-        include: {
-          user: {
-            include: {
-              marketplaceIntegrations: {
-                where: { status: 'ACTIVE' }
-              }
-            }
-          }
-        }
-      });
-
-      if (!product || !product.user?.marketplaceIntegrations) {
-        return;
-      }
-
-      // Получаем новые остатки
-      const inventory = await prisma.inventory.findUnique({
-        where: { productId }
-      });
-
-      if (!inventory) {
-        return;
-      }
-
-      // Синхронизируем с каждым активным маркетплейсом
-      for (const integration of product.user.marketplaceIntegrations) {
-        try {
-          if (integration.apiKey && integration.apiSecret && (product.sku || product.barcode)) {
-            await this.updateMarketplaceStock(
-              integration.type,
-              integration.apiKey,
-              integration.apiSecret,
-              product.sku || product.barcode || '',
-              inventory.quantity,
-              (integration as any).campaignId // Передаем campaignId для Yandex.Market
-            );
-          }
-
-          logger.info(`Stock synced with ${integration.type}`, {
-            productId,
-            sku: product.sku,
-            newQuantity: inventory.quantity
-          });
-        } catch (error) {
-          logger.error(`Failed to sync with ${integration.type}:`, error);
-        }
-      }
-    } catch (error) {
-      logger.error('Error syncing with marketplaces:', error);
-    }
-  }
-
-  // Обновление остатков на конкретном маркетплейсе
-  private static async updateMarketplaceStock(
-    marketplaceType: string,
-    apiKey: string,
-    apiSecret: string,
-    sku: string,
-    quantity: number,
-    campaignId?: string
-  ): Promise<void> {
-    switch (marketplaceType) {
-      case 'OZON':
-        await this.updateOzonStock(apiKey, apiSecret, sku, quantity);
-        break;
-      case 'WILDBERRIES':
-        await this.updateWildberriesStock(apiKey, apiSecret, sku, quantity);
-        break;
-      case 'YANDEX_MARKET':
-        await this.updateYandexMarketStock(apiKey, apiSecret, sku, quantity, campaignId);
-        break;
-    }
-  }
-
-  // Обновление остатков на Ozon
-  private static async updateOzonStock(
-    apiKey: string,
-    apiSecret: string,
-    sku: string,
-    quantity: number
-  ): Promise<void> {
-    if (!apiKey || !apiSecret) {
-      throw new Error('Ozon API credentials are required');
-    }
-
-    try {
-      const { OzonApiService } = await import('./ozonApiService');
-      const ozonApi = new OzonApiService({
-        clientId: apiKey,
-        apiKey: apiSecret
-      });
-
-      await ozonApi.updateStocks([{
-        offer_id: sku,
-        stock: quantity
-      }]);
-    } catch (error) {
-      logger.error('Error updating Ozon stock:', error);
-      throw new Error(`Ozon API error: ${error}`);
-    }
-  }
-
-  // Обновление остатков на Wildberries
-  private static async updateWildberriesStock(
-    apiKey: string,
-    _apiSecret: string,
-    sku: string,
-    quantity: number
-  ): Promise<void> {
-    if (!apiKey) {
-      throw new Error('Wildberries API key is required');
-    }
-
-    const response = await fetch('https://suppliers-api.wildberries.ru/api/v2/stocks', {
-      method: 'PUT',
-      headers: {
-        'Authorization': apiKey,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify([{
-        barcode: sku,
-        stock: quantity
-      }])
+      await tx.scanSession.update({ where: { id: session.id }, data: { scannedItems: items as unknown as Prisma.InputJsonValue } });
     });
 
-    if (!response.ok) {
-      throw new Error(`Wildberries API error: ${response.statusText}`);
-    }
+    if (effect) schedulePush(userId, [product.id]);
+    return {
+      success: true as const,
+      barcode: parsed.barcode,
+      product,
+      quantity: qty,
+      quantityAfter,
+      location,
+      isMarkingCode: parsed.isMarkingCode,
+      message: 'Штрихкод обработан',
+    };
   }
 
-  // Обновление остатков на Яндекс.Маркет
-  private static async updateYandexMarketStock(
-    apiKey: string,
-    apiSecret: string,
-    sku: string,
-    quantity: number,
-    campaignId?: string
-  ): Promise<void> {
-    if (!apiKey || !apiSecret) {
-      throw new Error('Yandex Market API credentials are required');
+  /**
+   * Завершение инвентаризации: фактические количества из сессии становятся остатком
+   * (только для отсканированных товаров), расхождения пишутся в журнал движений.
+   */
+  static async completeInventorySession(sessionId: string, userId: string): Promise<{ products: number }> {
+    const session = await prisma.scanSession.findFirst({ where: { id: sessionId, userId, type: 'INVENTORY' } });
+    if (!session) return { products: 0 };
+    const counted = new Map<string, number>();
+    for (const item of (session.scannedItems as Array<{ productId?: string; quantity?: number }>) ?? []) {
+      if (item.productId) counted.set(item.productId, (counted.get(item.productId) ?? 0) + (item.quantity ?? 1));
     }
-
-    if (!campaignId) {
-      throw new Error('Campaign ID is required for Yandex Market stock update');
-    }
-
-    try {
-      const { YandexMarketApiService } = await import('./yandexMarketApiService');
-      const yandexApi = new YandexMarketApiService({
-        clientId: apiKey,
-        clientSecret: apiSecret
-      }, campaignId);
-
-      await yandexApi.updateStocks([{
-        sku: sku,
-        warehouseId: 1, // ID склада по умолчанию
-        items: [{
-          type: 'FIT',
-          count: quantity
-        }]
-      }]);
-    } catch (error) {
-      logger.error('Yandex Market stock update error:', error);
-      throw new Error(`Yandex Market API error: ${error instanceof Error ? error.message : 'Unknown error'}`);
-    }
+    for (const [productId, qty] of counted) await setStock(userId, productId, qty, 'SCAN');
+    if (counted.size) schedulePush(userId, [...counted.keys()]);
+    return { products: counted.size };
   }
 
-  // Обновление количества товара в инвентаре
-  private static async updateProductInventory(productId: string, quantity: number, userId: string): Promise<void> {
-    try {
-      // Проверяем, есть ли уже запись в инвентаре
-      const existingInventory = await prisma.inventory.findUnique({
-        where: { productId }
-      });
-
-      if (existingInventory) {
-        // Обновляем существующую запись
-        await prisma.inventory.update({
-          where: { productId },
-          data: {
-            quantity: existingInventory.quantity + quantity,
-            availableQuantity: existingInventory.availableQuantity + quantity,
-            lastUpdated: new Date()
-          }
-        });
-        
-        logger.info(`Updated inventory for product ${productId}: +${quantity} units`);
-      } else {
-        // Создаем новую запись в инвентаре
-        await (prisma.inventory as any).create({
-          data: {
-            productId,
-            userId,
-            quantity: quantity,
-            availableQuantity: quantity,
-            reservedQuantity: 0,
-            lastUpdated: new Date()
-          }
-        });
-        
-        logger.info(`Created inventory for product ${productId}: ${quantity} units`);
-      }
-    } catch (error) {
-      logger.error(`Error updating inventory for product ${productId}:`, error);
-      throw error;
+  static async getScanStatistics(userId: string, period: string = 'today') {
+    const now = new Date();
+    const startDate =
+      period === 'week'
+        ? new Date(now.getTime() - 7 * 864e5)
+        : period === 'month'
+          ? new Date(now.getFullYear(), now.getMonth(), 1)
+          : new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const sessions = await prisma.scanSession.findMany({ where: { userId, startedAt: { gte: startDate } } });
+    const productsCount: Record<string, number> = {};
+    let totalScanned = 0;
+    for (const s of sessions) {
+      const items = (s.scannedItems as Array<{ productId?: string; quantity?: number }>) ?? [];
+      totalScanned += items.length;
+      for (const i of items) if (i.productId) productsCount[i.productId] = (productsCount[i.productId] ?? 0) + (i.quantity ?? 1);
     }
+    return { totalSessions: sessions.length, totalScanned, totalProducts: Object.keys(productsCount).length, productsCount, period };
   }
 
-
-  // Печать этикетки для отсканированного товара
-  static async printLabelForScannedProduct(
-    productId: string,
-    userId: string,
-    companyId: string,
-    templateId?: string
-  ): Promise<any> {
+  static async printLabelForScannedProduct(productId: string, userId: string, companyId: string, templateId?: string) {
     try {
-      logger.info(`Printing label for product: ${productId}`);
-
-      // Импортируем сервис печати
       const { LabelPrintService } = await import('./labelPrintService');
-      const labelPrintService = new LabelPrintService();
-
-      // Создаем этикетку для товара
-      const printJob = await labelPrintService.createProductLabel({
-        productId,
-        userId,
-        companyId,
-        templateId
-      });
-
-      // Выполняем печать
-      const completedJob = await labelPrintService.executePrintJob(printJob.id);
-
-      logger.info(`Label printed successfully for product: ${productId}`, {
-        printJobId: completedJob.id
-      });
-
-      return {
-        success: true,
-        message: 'Этикетка успешно напечатана',
-        printJob: completedJob
-      };
+      const service = new LabelPrintService();
+      const job = await service.createProductLabel({ productId, userId, companyId, ...(templateId ? { templateId } : {}) });
+      const completed = await service.executePrintJob(job.id);
+      return { success: true, message: 'Этикетка сформирована', printJob: completed };
     } catch (error) {
-      logger.error('Error printing label for scanned product:', error);
-      return {
-        success: false,
-        message: 'Ошибка печати этикетки',
-        error: error instanceof Error ? error.message : 'Unknown error'
-      };
+      logger.error('Ошибка печати этикетки', { error: (error as Error).message });
+      return { success: false, message: 'Ошибка печати этикетки', error: (error as Error).message };
     }
   }
-} 
+}

@@ -1,5 +1,5 @@
-import { PrismaClient } from '@prisma/client';
 import { logger } from '../utils/logger';
+import { config as appConfig } from '../config';
 import { 
   AIRecommendationType, 
   AIConfidenceLevel, 
@@ -8,16 +8,17 @@ import {
   AIInsight
 } from '@ostatokpro/shared';
 
-const prisma = new PrismaClient();
+import { prisma } from '../database/connection';
 
-interface DeepSeekResponse {
+/** Ответ OpenAI-совместимого Chat Completions API (Yandex AI Studio, GigaChat-прокси, локальные LLM). */
+interface ChatCompletionResponse {
   choices: Array<{
     message: {
       content: string;
     };
     finish_reason: string;
   }>;
-  usage: {
+  usage?: {
     prompt_tokens: number;
     completion_tokens: number;
     total_tokens: number;
@@ -38,60 +39,42 @@ interface AIResponse {
 }
 
 export class AIService {
-  private static readonly DEEPSEEK_API_URL = 'https://api.deepseek.com/v1/chat/completions';
-  private static readonly DEFAULT_MODEL = 'deepseek-chat';
-  private static readonly DEFAULT_TEMPERATURE = 0.7;
-  private static readonly DEFAULT_MAX_TOKENS = 2000;
-
-  // Получение API ключа из переменных окружения
-  private static getApiKey(): string {
-    const apiKey = process.env['DEEPSEEK_API_KEY'];
-    if (!apiKey) {
-      throw new Error('DEEPSEEK_API_KEY не найден в переменных окружения');
-    }
-    return apiKey;
-  }
-
-  // Базовый метод для вызова DeepSeek API
-  private static async callDeepSeekAPI(
+  /**
+   * Провайдер LLM настраивается через AI_BASE_URL / AI_API_KEY / AI_MODEL (OpenAI-совместимый API).
+   * По умолчанию — Yandex AI Studio: данные обрабатываются в РФ (152-ФЗ, локализация ПДн).
+   * В модель передаются только агрегированные товарные данные — без персональных данных покупателей.
+   */
+  private static async callLLM(
     messages: Array<{ role: string; content: string }>,
-    config: {
-      model?: string;
-      temperature?: number;
-      maxTokens?: number;
-    } = {}
-  ): Promise<DeepSeekResponse> {
-    const apiKey = this.getApiKey();
-    
-    const requestBody = {
-      model: config.model || this.DEFAULT_MODEL,
-      messages,
-      temperature: config.temperature || this.DEFAULT_TEMPERATURE,
-      max_tokens: config.maxTokens || this.DEFAULT_MAX_TOKENS,
-      stream: false
-    };
-
-    try {
-      const response = await fetch(this.DEEPSEEK_API_URL, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${apiKey}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify(requestBody)
-      });
-
-      if (!response.ok) {
-        const errorData = await response.text();
-        throw new Error(`DeepSeek API error: ${response.status} - ${errorData}`);
-      }
-
-      const data = await response.json() as DeepSeekResponse;
-      return data;
-    } catch (error) {
-      logger.error('DeepSeek API call failed:', error);
-      throw error;
+    options: { model?: string; temperature?: number; maxTokens?: number } = {}
+  ): Promise<ChatCompletionResponse> {
+    if (!appConfig.ai.enabled || !appConfig.ai.apiKey) {
+      throw new Error('AI-ассистент отключён: задайте AI_ENABLED=true и AI_API_KEY');
     }
+    const model = options.model || appConfig.ai.model;
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${appConfig.ai.apiKey}`,
+      'Content-Type': 'application/json',
+    };
+    if (appConfig.ai.folderId) headers['OpenAI-Project'] = appConfig.ai.folderId;
+
+    const response = await fetch(`${appConfig.ai.baseUrl.replace(/\/$/, '')}/chat/completions`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        model: appConfig.ai.folderId && !model.startsWith('gpt://') ? `gpt://${appConfig.ai.folderId}/${model}` : model,
+        messages,
+        temperature: options.temperature ?? appConfig.ai.temperature,
+        max_tokens: options.maxTokens ?? appConfig.ai.maxTokens,
+        stream: false,
+      }),
+    });
+    if (!response.ok) {
+      const errorText = await response.text();
+      logger.error('LLM API error', { status: response.status, body: errorText.slice(0, 500) });
+      throw new Error(`LLM API error: ${response.status}`);
+    }
+    return (await response.json()) as ChatCompletionResponse;
   }
 
   // Генерация системного промпта для разных типов рекомендаций
@@ -268,8 +251,8 @@ export class AIService {
       // Формируем пользовательский промпт
       const userPrompt = customPrompt || this.generateUserPrompt(type, analysisData, productId);
       
-      // Вызываем DeepSeek API
-      const response = await this.callDeepSeekAPI([
+      // Вызываем LLM
+      const response = await this.callLLM([
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userPrompt }
       ]);
@@ -299,7 +282,7 @@ export class AIService {
         success: true,
         data: parsedResponse,
         metadata: {
-          model: this.DEFAULT_MODEL,
+          model: appConfig.ai.model,
           tokensUsed: response.usage?.total_tokens || 0,
           processingTime,
           confidence: parsedResponse.confidence || AIConfidenceLevel.MEDIUM,
@@ -318,7 +301,7 @@ export class AIService {
         success: false,
         data: null as any,
         metadata: {
-          model: this.DEFAULT_MODEL,
+          model: appConfig.ai.model,
           tokensUsed: 0,
           processingTime: Date.now() - startTime,
           confidence: AIConfidenceLevel.LOW,
@@ -431,7 +414,7 @@ ${dataSummary.topSellingProducts.map((p: any) => `- ${p.name} (${p.sku}): ${p.st
 - Компания: ${context.companyId}
 - Текущая страница: ${context.currentPage || 'не указана'}`;
 
-      const response = await this.callDeepSeekAPI([
+      const response = await this.callLLM([
         { role: 'system', content: systemPrompt },
         { role: 'user', content: message }
       ]);
@@ -447,7 +430,7 @@ ${dataSummary.topSellingProducts.map((p: any) => `- ${p.name} (${p.sku}): ${p.st
           suggestions: this.generateSuggestions(message)
         },
         metadata: {
-          model: this.DEFAULT_MODEL,
+          model: appConfig.ai.model,
           tokensUsed: response.usage?.total_tokens || 0,
           processingTime,
           confidence: AIConfidenceLevel.HIGH,
@@ -465,7 +448,7 @@ ${dataSummary.topSellingProducts.map((p: any) => `- ${p.name} (${p.sku}): ${p.st
           suggestions: []
         },
         metadata: {
-          model: this.DEFAULT_MODEL,
+          model: appConfig.ai.model,
           tokensUsed: 0,
           processingTime: Date.now() - startTime,
           confidence: AIConfidenceLevel.LOW,

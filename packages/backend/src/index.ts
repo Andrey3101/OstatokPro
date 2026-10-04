@@ -5,123 +5,79 @@ import compression from 'compression';
 import morgan from 'morgan';
 import { config } from './config';
 import { logger } from './utils/logger';
-import { connectRedis } from './database/redis';
+import { connectDatabase, disconnectDatabase, checkDatabaseHealth } from './database/connection';
+import { connectRedis, disconnectRedis, checkRedisHealth } from './database/redis';
 import routes from './routes';
-import { errorMiddleware, notFoundMiddleware, unhandledErrorMiddleware } from './middleware/errorHandler';
+import { errorMiddleware, notFoundMiddleware } from './middleware/errorHandler';
 import { apiRateLimit } from './middleware/rateLimit';
-import { sqlInjectionProtection } from './middleware/sqlInjectionProtection';
+import { startScheduler, stopScheduler } from './services/scheduler';
 
-// Создание Express приложения
-const app = express();
+export const app = express();
 
-// Базовые middleware
+// За обратными прокси — корректный IP клиента для rate limit, логов и проверки IP ЮKassa
+app.set('trust proxy', config.trustProxy);
+app.disable('x-powered-by');
+
 app.use(helmet());
 app.use(compression());
-app.use(express.json({ limit: '10mb' }));
-app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+app.use(
+  cors({
+    origin: config.cors.origins,
+    credentials: config.cors.credentials,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
+  }),
+);
+app.use(morgan(config.isProduction ? 'combined' : 'dev'));
 
-// CORS настройки
-app.use(cors({
-  origin: config.cors.origin,
-  credentials: config.cors.credentials,
-  methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With']
-}));
+app.use(express.json({ limit: '2mb' }));
+app.use(express.urlencoded({ extended: true, limit: '2mb' }));
 
-// Логирование
-app.use(morgan('combined'));
-
-// Rate limiting
-app.use('/api', apiRateLimit);
-
-// SQL injection protection
-app.use('/api', sqlInjectionProtection);
-
-// Статические файлы
-app.use('/uploads', express.static('uploads'));
-app.use('/public', express.static('public'));
-
-// Подключение к Redis при старте
-async function initializeApp() {
-  try {
-    await connectRedis();
-    logger.info('✅ Redis connected successfully');
-  } catch (error) {
-    logger.warn('⚠️ Redis connection failed, continuing without cache:', error);
-  }
-}
-
-// Health check endpoint
 app.get('/health', async (_req, res) => {
-  const health = {
-    status: 'OK',
+  const [db, redis] = await Promise.all([checkDatabaseHealth(), checkRedisHealth()]);
+  res.status(db ? 200 : 503).json({
+    status: db ? 'OK' : 'DEGRADED',
+    database: db ? 'up' : 'down',
+    redis: redis ? 'up' : 'down',
+    uptime: Math.round(process.uptime()),
     timestamp: new Date().toISOString(),
-    uptime: process.uptime(),
-    environment: config.nodeEnv,
-    port: config.port,
-    redis: 'connected' // В реальном приложении проверить подключение
-  };
-
-  res.status(200).json(health);
-});
-
-// API документация (простая версия)
-app.get('/api/docs', (_req, res) => {
-  res.json({
-    message: 'OstatokPro API Documentation',
-    environment: config.nodeEnv,
-    version: '1.0.0',
-    endpoints: {
-      auth: '/api/auth/*',
-      products: '/api/products/*',
-      orders: '/api/orders/*',
-      inventory: '/api/inventory/*',
-      analytics: '/api/analytics/*',
-      customers: '/api/customers/*',
-      warehouses: '/api/warehouses/*',
-      marketplace: '/api/marketplace/*',
-      ozon: '/api/ozon/*',
-      notifications: '/api/notifications/*',
-      cache: '/api/cache/*'
-    }
   });
 });
 
-// Подключение всех роутов
-app.use('/api', routes);
-
-// Обработка 404 для API маршрутов
-app.use('/api/*', notFoundMiddleware);
-
-// Обработка 404 для всех остальных маршрутов
-app.use('*', notFoundMiddleware);
-
-// Обработка ошибок валидации и других ошибок
+app.use('/api', apiRateLimit, routes);
+app.use(notFoundMiddleware);
 app.use(errorMiddleware);
 
-// Обработка необработанных ошибок
-app.use(unhandledErrorMiddleware);
+async function start(): Promise<void> {
+  await connectDatabase();
+  try {
+    await connectRedis();
+  } catch (error) {
+    logger.warn('Redis недоступен, работаем без кэша', { error: (error as Error).message });
+  }
 
-// Запуск сервера
-const PORT = config.port;
+  const server = app.listen(config.port, config.host, () => {
+    logger.info(`🚀 OstatokPro API: http://${config.host}:${config.port} (${config.nodeEnv})`);
+  });
 
-async function startServer() {
-  await initializeApp();
-  
-  app.listen(PORT, () => {
-    logger.info(`🚀 Server is running on port ${PORT}`);
-    logger.info(`📚 Environment: ${config.nodeEnv}`);
-    logger.info(`🔗 Health check: http://localhost:${PORT}/health`);
-    logger.info(`📖 API docs: http://localhost:${PORT}/api/docs`);
-    logger.info(`💾 Redis caching enabled`);
-    logger.info(`🔒 Error handling enabled`);
-    logger.info(`✅ Validation middleware enabled`);
+  startScheduler();
+
+  const shutdown = async (signal: string) => {
+    logger.info(`${signal}: завершение работы...`);
+    stopScheduler();
+    server.close();
+    await Promise.allSettled([disconnectDatabase(), disconnectRedis()]);
+    process.exit(0);
+  };
+  process.once('SIGINT', () => void shutdown('SIGINT'));
+  process.once('SIGTERM', () => void shutdown('SIGTERM'));
+}
+
+if (require.main === module) {
+  start().catch((error) => {
+    logger.error('Не удалось запустить сервер', { error: (error as Error).message });
+    process.exit(1);
   });
 }
 
-startServer().catch((error) => {
-  logger.error('Failed to start server:', error);
-  process.exit(1);
-});
-
-export default app; 
+export default app;

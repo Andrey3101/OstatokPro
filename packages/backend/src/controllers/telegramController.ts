@@ -1,415 +1,123 @@
 import { Request, Response } from 'express';
-import { PrismaClient } from '@prisma/client';
-import jwt from 'jsonwebtoken';
+import crypto from 'crypto';
+import { z } from 'zod';
+import { prisma } from '../database/connection';
 import { config } from '../config';
-import { logger } from '../utils/logger';
-// Removed unused import
+import { signAccessToken } from '../utils/tokens';
+import { sendTelegramMessage } from '../services/notificationService';
 
-const prisma = new PrismaClient();
+const LINK_TOKEN_TTL_MS = 15 * 60 * 1000;
+const sha256 = (v: string) => crypto.createHash('sha256').update(v).digest('hex');
 
+/**
+ * Привязка Telegram:
+ *  1) веб (авторизованный пользователь) получает одноразовую ссылку t.me/<bot>?start=<token>;
+ *  2) бот вызывает /bot/link с токеном и telegramId (заголовок X-Bot-Secret);
+ *  3) для команд бот получает короткоживущий access-токен через /bot/session.
+ * Вход «по email» без пароля, как было раньше, удалён: он позволял захватить чужой аккаунт.
+ */
 export const telegramController = {
-  // Аутентификация через Telegram
-  telegramLogin: async (req: Request, res: Response) => {
-    try {
-      const { telegramId, email } = req.body;
-
-      if (!telegramId || !email) {
-        return res.status(400).json({
-          success: false,
-          error: {
-            message: 'Telegram ID и email обязательны',
-            code: 'BAD_REQUEST'
-          }
-        });
-      }
-
-      // Ищем пользователя по email
-      const user = await (prisma.user as any).findFirst({
-        where: { email }
-      });
-
-      if (!user) {
-        return res.status(404).json({
-          success: false,
-          error: {
-            message: 'Пользователь с таким email не найден',
-            code: 'NOT_FOUND'
-          }
-        });
-      }
-
-      if ((user as any).status !== 'ACTIVE') {
-        return res.status(403).json({
-          success: false,
-          error: {
-            message: 'Аккаунт заблокирован',
-            code: 'FORBIDDEN'
-          }
-        });
-      }
-
-      // Обновляем или создаем связь с Telegram
-      await (prisma.user as any).update({
-        where: { id: user.id },
-        data: {
-          telegramId: telegramId.toString()
-        }
-      });
-
-      // Генерируем JWT токен напрямую
-      const tokenPayload = {
-        userId: user.id,
-        companyId: (user as any).companyId,
-        email: user.email,
-        role: (user as any).role
-      };
-
-      const accessToken = (jwt.sign as any)(tokenPayload, config.jwt.secret!, { 
-        expiresIn: config.jwt.accessTokenExpiresIn || '1h'
-      });
-
-      logger.info('Telegram login successful', { telegramId, email, userId: user.id });
-
-      return res.status(200).json({
-        success: true,
-        data: {
-          user: {
-            id: user.id,
-            companyId: (user as any).companyId,
-            email: user.email,
-            firstName: (user as any).firstName,
-            lastName: (user as any).lastName,
-            role: (user as any).role,
-            isActive: (user as any).status === 'ACTIVE',
-            createdAt: user.createdAt.toISOString(),
-            updatedAt: user.updatedAt.toISOString()
-          },
-          token: accessToken
-        },
-        message: 'Аккаунт успешно связан с Telegram'
-      });
-
-    } catch (error) {
-      logger.error('Telegram login failed:', error);
-      
-      return res.status(500).json({
-        success: false,
-        error: {
-          message: 'Внутренняя ошибка сервера',
-          code: 'INTERNAL_ERROR'
-        }
-      });
-    }
+  async createLinkToken(req: Request, res: Response) {
+    const token = crypto.randomBytes(24).toString('base64url');
+    await prisma.user.update({
+      where: { id: req.user!.userId },
+      data: { telegramLinkToken: sha256(token), telegramLinkTokenExpiresAt: new Date(Date.now() + LINK_TOKEN_TTL_MS) },
+    });
+    const deepLink = config.bot.username ? `https://t.me/${config.bot.username}?start=${token}` : null;
+    return res.json({ success: true, data: { token, deepLink, expiresInSeconds: LINK_TOKEN_TTL_MS / 1000 } });
   },
 
-  // Получение пользователя по Telegram ID
-  getUserByTelegramId: async (req: Request, res: Response) => {
-    try {
-      const { telegramId } = req.params;
-
-      if (!telegramId) {
-        return res.status(400).json({
-          success: false,
-          error: {
-            message: 'Telegram ID обязателен',
-            code: 'BAD_REQUEST'
-          }
-        });
-      }
-
-      const user = await (prisma.user as any).findFirst({
-        where: { telegramId: telegramId.toString() }
-      });
-
-      if (!user) {
-        return res.status(404).json({
-          success: false,
-          error: {
-            message: 'Пользователь с таким Telegram ID не найден',
-            code: 'NOT_FOUND'
-          }
-        });
-      }
-
-      return res.status(200).json({
-        success: true,
-        data: {
-          user: {
-            id: user.id,
-            companyId: (user as any).companyId,
-            email: user.email,
-            firstName: (user as any).firstName,
-            lastName: (user as any).lastName,
-            role: (user as any).role,
-            isActive: (user as any).status === 'ACTIVE',
-            createdAt: user.createdAt.toISOString(),
-            updatedAt: user.updatedAt.toISOString()
-          }
-        }
-      });
-
-    } catch (error) {
-      logger.error('Get user by Telegram ID failed:', error);
-      
-      return res.status(500).json({
-        success: false,
-        error: {
-          message: 'Внутренняя ошибка сервера',
-          code: 'INTERNAL_ERROR'
-        }
-      });
-    }
+  async status(req: Request, res: Response) {
+    const user = await prisma.user.findUnique({
+      where: { id: req.user!.userId },
+      select: { telegramConnected: true, telegramUsername: true, telegramNotificationsEnabled: true, telegramLinkedAt: true },
+    });
+    return res.json({ success: true, data: user });
   },
 
-  // Связывание аккаунта с Telegram
-  linkTelegramAccount: async (req: Request, res: Response) => {
-    try {
-      const { userId, telegramId } = req.body;
-
-      if (!userId || !telegramId) {
-        return res.status(400).json({
-          success: false,
-          error: {
-            message: 'User ID и Telegram ID обязательны',
-            code: 'BAD_REQUEST'
-          }
-        });
-      }
-
-      // Проверяем, что пользователь существует
-      const user = await (prisma.user as any).findUnique({
-        where: { id: userId }
-      });
-
-      if (!user) {
-        return res.status(404).json({
-          success: false,
-          error: {
-            message: 'Пользователь не найден',
-            code: 'NOT_FOUND'
-          }
-        });
-      }
-
-      // Проверяем, что Telegram ID не занят другим пользователем
-      const existingUser = await (prisma.user as any).findFirst({
-        where: { 
-          telegramId: telegramId.toString(),
-          id: { not: userId }
-        }
-      });
-
-      if (existingUser) {
-        return res.status(409).json({
-          success: false,
-          error: {
-            message: 'Этот Telegram ID уже связан с другим аккаунтом',
-            code: 'CONFLICT'
-          }
-        });
-      }
-
-      // Обновляем пользователя
-      await (prisma.user as any).update({
-        where: { id: userId },
-        data: {
-          telegramId: telegramId.toString()
-        }
-      });
-
-      logger.info('Telegram account linked', { userId, telegramId });
-
-      return res.status(200).json({
-        success: true,
-        message: 'Аккаунт успешно связан с Telegram'
-      });
-
-    } catch (error) {
-      logger.error('Link Telegram account failed:', error);
-      
-      return res.status(500).json({
-        success: false,
-        error: {
-          message: 'Внутренняя ошибка сервера',
-          code: 'INTERNAL_ERROR'
-        }
-      });
-    }
+  async toggleNotifications(req: Request, res: Response) {
+    const parsed = z.object({ enabled: z.boolean() }).safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ success: false, error: { message: 'enabled: boolean обязателен' } });
+    await prisma.user.update({ where: { id: req.user!.userId }, data: { telegramNotificationsEnabled: parsed.data.enabled } });
+    return res.json({ success: true, data: { enabled: parsed.data.enabled } });
   },
 
-  // Отвязывание аккаунта от Telegram
-  unlinkTelegramAccount: async (req: Request, res: Response) => {
-    try {
-      const userId = req.user?.userId;
-
-      if (!userId) {
-        return res.status(401).json({
-          success: false,
-          error: {
-            message: 'Пользователь не авторизован',
-            code: 'UNAUTHORIZED'
-          }
-        });
-      }
-
-      await (prisma.user as any).update({
-        where: { id: userId },
-        data: {
-          telegramId: null
-        }
-      });
-
-      logger.info('Telegram account unlinked', { userId });
-
-      return res.status(200).json({
-        success: true,
-        message: 'Аккаунт отвязан от Telegram'
-      });
-
-    } catch (error) {
-      logger.error('Unlink Telegram account failed:', error);
-      
-      return res.status(500).json({
-        success: false,
-        error: {
-          message: 'Внутренняя ошибка сервера',
-          code: 'INTERNAL_ERROR'
-        }
-      });
+  async unlink(req: Request, res: Response) {
+    const user = await prisma.user.findUnique({ where: { id: req.user!.userId }, select: { telegramId: true } });
+    await prisma.user.update({
+      where: { id: req.user!.userId },
+      data: { telegramId: null, telegramUsername: null, telegramConnected: false, telegramNotificationsEnabled: false },
+    });
+    if (user?.telegramId) {
+      await prisma.telegramLinkHistory.create({ data: { userId: req.user!.userId, telegramId: user.telegramId, action: 'UNLINK' } });
     }
+    return res.json({ success: true, data: { message: 'Telegram отвязан' } });
   },
 
-  // Получение уведомлений пользователя
-  getUserNotifications: async (req: Request, res: Response) => {
-    try {
-      const { userId } = req.params;
-      const currentUserId = req.user?.userId;
-
-      if (!currentUserId) {
-        return res.status(401).json({
-          success: false,
-          error: {
-            message: 'Пользователь не авторизован',
-            code: 'UNAUTHORIZED'
-          }
-        });
-      }
-
-      // Проверяем права доступа
-      if (currentUserId !== userId) {
-        return res.status(403).json({
-          success: false,
-          error: {
-            message: 'Нет прав для просмотра уведомлений другого пользователя',
-            code: 'FORBIDDEN'
-          }
-        });
-      }
-
-      const notifications = await (prisma as any).notification.findMany({
-        where: { userId },
-        orderBy: { createdAt: 'desc' },
-        take: 50
-      });
-
-      return res.status(200).json({
-        success: true,
-        data: {
-          notifications: notifications.map((notification: any) => ({
-            id: notification.id,
-            type: notification.type,
-            title: notification.title,
-            message: notification.message,
-            data: notification.data,
-            isRead: notification.read,
-            createdAt: notification.createdAt.toISOString()
-          }))
-        }
-      });
-
-    } catch (error) {
-      logger.error('Get user notifications failed:', error);
-      
-      return res.status(500).json({
-        success: false,
-        error: {
-          message: 'Внутренняя ошибка сервера',
-          code: 'INTERNAL_ERROR'
-        }
-      });
-    }
+  async sendTest(req: Request, res: Response) {
+    const user = await prisma.user.findUnique({ where: { id: req.user!.userId }, select: { telegramId: true } });
+    if (!user?.telegramId) return res.status(400).json({ success: false, error: { message: 'Telegram не привязан' } });
+    const ok = await sendTelegramMessage(user.telegramId, '✅ Тестовое уведомление OstatokPro');
+    return res.json({ success: ok, data: { delivered: ok } });
   },
 
-  // Отправка уведомления
-  sendNotification: async (req: Request, res: Response) => {
-    try {
-      const { userId, type, title, message, data } = req.body;
+  /** [бот] Завершение привязки по одноразовому токену. */
+  async botLink(req: Request, res: Response) {
+    const parsed = z
+      .object({ token: z.string().min(10), telegramId: z.union([z.string(), z.number()]).transform(String), username: z.string().optional() })
+      .safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ success: false, error: { message: 'Некорректные данные' } });
+    const { token, telegramId, username } = parsed.data;
 
-      if (!userId || !type || !title || !message) {
-        return res.status(400).json({
-          success: false,
-          error: {
-            message: 'Все поля обязательны',
-            code: 'BAD_REQUEST'
-          }
-        });
-      }
+    const user = await prisma.user.findFirst({
+      where: { telegramLinkToken: sha256(token), telegramLinkTokenExpiresAt: { gt: new Date() } },
+      select: { id: true, name: true },
+    });
+    if (!user) return res.status(400).json({ success: false, error: { message: 'Ссылка недействительна или устарела', code: 'INVALID_LINK_TOKEN' } });
 
-      const notification = await (prisma as any).notification.create({
-        data: {
-          userId,
-          type,
-          title,
-          message,
-          data: data || {},
-          read: false
-        }
-      });
-
-      logger.info('Notification sent', { userId, type, notificationId: notification.id });
-
-      return res.status(201).json({
-        success: true,
-        data: {
-          notification: {
-            id: notification.id,
-            type: notification.type,
-            title: notification.title,
-            message: notification.message,
-            data: notification.data,
-            isRead: notification.read,
-            createdAt: notification.createdAt.toISOString()
-          }
-        },
-        message: 'Уведомление отправлено'
-      });
-
-    } catch (error) {
-      logger.error('Send notification failed:', error);
-      
-      return res.status(500).json({
-        success: false,
-        error: {
-          message: 'Внутренняя ошибка сервера',
-          code: 'INTERNAL_ERROR'
-        }
-      });
-    }
+    // Один Telegram — один аккаунт: отвязываем от предыдущего владельца
+    await prisma.user.updateMany({
+      where: { telegramId, NOT: { id: user.id } },
+      data: { telegramId: null, telegramConnected: false, telegramNotificationsEnabled: false },
+    });
+    await prisma.user.update({
+      where: { id: user.id },
+      data: {
+        telegramId,
+        telegramUsername: username ?? null,
+        telegramConnected: true,
+        telegramNotificationsEnabled: true,
+        telegramLinkedAt: new Date(),
+        telegramLinkToken: null,
+        telegramLinkTokenExpiresAt: null,
+      },
+    });
+    await prisma.telegramLinkHistory.create({ data: { userId: user.id, telegramId, telegramUsername: username ?? null, action: 'LINK' } });
+    return res.json({ success: true, data: { name: user.name } });
   },
 
-  // Статус бота
-  getBotStatus: async (_req: Request, res: Response) => {
-    try {
-      // TODO: Implement get bot status
-      return res.status(200).json({
-        success: true,
-        data: { status: 'active' }
-      });
-    } catch (error) {
-      return res.status(500).json({
-        success: false,
-        error: { message: 'Internal server error' }
-      });
-    }
-  }
-}; 
+  /** [бот] Короткоживущий access-токен для привязанного Telegram-пользователя. */
+  async botSession(req: Request, res: Response) {
+    const telegramId = String(req.body?.telegramId ?? '');
+    if (!telegramId) return res.status(400).json({ success: false, error: { message: 'telegramId обязателен' } });
+    const user = await prisma.user.findFirst({
+      where: { telegramId, telegramConnected: true, status: 'ACTIVE' },
+      select: { id: true, email: true, companyId: true, role: true, name: true },
+    });
+    if (!user) return res.status(404).json({ success: false, error: { message: 'Аккаунт не привязан', code: 'NOT_LINKED' } });
+    const accessToken = signAccessToken({ userId: user.id, email: user.email, companyId: user.companyId, role: user.role });
+    return res.json({ success: true, data: { accessToken, user: { id: user.id, name: user.name } } });
+  },
+
+  /** [бот] Отвязка из бота (/unlink). */
+  async botUnlink(req: Request, res: Response) {
+    const telegramId = String(req.body?.telegramId ?? '');
+    const result = await prisma.user.updateMany({
+      where: { telegramId },
+      data: { telegramId: null, telegramConnected: false, telegramNotificationsEnabled: false },
+    });
+    return res.json({ success: true, data: { unlinked: result.count } });
+  },
+};
+
+export default telegramController;

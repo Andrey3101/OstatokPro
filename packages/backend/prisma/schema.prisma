@@ -22,7 +22,7 @@ enum IntegrationStatus {
 enum SubscriptionPlan {
   FREE
   BASIC
-  PREMIUM
+  PRO
   ENTERPRISE
 }
 
@@ -54,7 +54,7 @@ model User {
   firstName String?
   lastName  String?
   companyId String?
-  role      UserRole @default(EMPLOYEE)
+  role      UserRole @default(ADMIN)
   status    UserStatus @default(ACTIVE)
   subscription SubscriptionPlan @default(FREE)
   subscriptionExpiresAt DateTime?
@@ -67,6 +67,11 @@ model User {
   telegramLinkedAt DateTime?
   telegramLinkToken String?
   telegramLinkTokenExpiresAt DateTime?
+
+  /// Версия токенов: увеличивается при выходе/смене пароля — старые refresh-токены становятся недействительны
+  tokenVersion Int @default(0)
+  passwordResetTokenHash String?
+  passwordResetExpiresAt DateTime?
   
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -82,6 +87,7 @@ model User {
   notifications          Notification[]
   telegramLinkHistory    TelegramLinkHistory[]
   printers               Printer[]
+  stockMovements         StockMovement[]
   payments               Payment[]
   subscriptions          Subscription[]
   paymentMethods         SavedPaymentMethod[]
@@ -108,6 +114,14 @@ model Company {
   storageLimitGb Int?
   logoUrl     String?
   tags        Json?
+  /// ИНН (для чеков и договоров)
+  inn         String?
+  /// Налоговый режим по умолчанию для юнит-экономики: USN_INCOME | USN_INCOME_MINUS_EXPENSES | NPD | OSNO
+  taxRegime   String   @default("USN_INCOME")
+  /// Ставка НДС по умолчанию, % (0 — освобождение)
+  vatRate     Int      @default(0)
+  /// Режим распределения единого остатка: mirror | proportional
+  stockSyncMode String @default("mirror")
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
@@ -135,13 +149,19 @@ model Product {
   profitMargin         Float?
   netProfit            Float?
   marketplace          String?
+  /// Срок пополнения у поставщика, дней (для прогноза исчерпания)
+  leadTimeDays         Int?
   status               String   @default("ACTIVE")
   createdAt            DateTime @default(now())
   updatedAt            DateTime @updatedAt
 
-  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
-  inventory Inventory?
+  user           User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  inventory      Inventory?
+  marketplaceLinks MarketplaceProductLink[]
+  stockMovements StockMovement[]
 
+  @@unique([userId, sku])
+  @@index([userId, barcode])
   @@map("products")
 }
 
@@ -166,39 +186,113 @@ model Inventory {
   @@map("inventory")
 }
 
+/// Заказ с маркетплейса. Персональные данные покупателя не храним (152-ФЗ, минимизация).
 model Order {
-  id           String   @id @default(cuid())
-  userId       String
-  externalId   String?
-  marketplace  String?
-  status       String   @default("NEW")
-  totalAmount  Float?
-  currency     String   @default("RUB")
-  customerInfo Json?
-  items        Json?
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  id            String   @id @default(cuid())
+  userId        String
+  integrationId String?
+  externalId    String?
+  marketplace   String?
+  /// FBS | FBO | DBS
+  scheme        String?
+  status        String   @default("NEW")
+  totalAmount   Float?
+  currency      String   @default("RUB")
+  /// [{ sku, offerId, name, quantity, price }]
+  items         Json?
+  orderedAt     DateTime?
+  /// Остаток уже списан по этому заказу (идемпотентность списания)
+  stockApplied  Boolean  @default(false)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
+  @@unique([userId, marketplace, externalId])
+  @@index([userId, orderedAt])
   @@map("orders")
 }
 
+/// Журнал движения остатков: каждое изменение количества с причиной и источником.
+model StockMovement {
+  id        String   @id @default(cuid())
+  userId    String
+  productId String
+  /// Изменение количества (+ приход, − расход)
+  delta     Int
+  /// RECEIVING | SALE | RETURN | ADJUSTMENT | INVENTORY | WRITE_OFF
+  reason    String
+  /// SCAN | MARKETPLACE | MANUAL | API
+  source    String?
+  /// Идентификатор документа-основания (заказ, сессия сканирования)
+  refId     String?
+  quantityAfter Int?
+  createdAt DateTime @default(now())
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([userId, productId, createdAt])
+  @@index([userId, reason, createdAt])
+  @@map("stock_movements")
+}
+
+/// Подключение кабинета маркетплейса. apiKey/apiSecret хранятся зашифрованными (AES-256-GCM).
 model MarketplaceIntegration {
   id          String            @id @default(cuid())
   userId      String
   type        MarketplaceType
   name        String
+  /// WB: токен; Ozon: Api-Key; Я.Маркет: Api-Key токен (зашифровано)
   apiKey      String?
-  apiSecret  String?
-  campaignId  String?           // Campaign ID для Яндекс.Маркет
+  /// Ozon: Client-Id (зашифровано)
+  apiSecret   String?
+  /// Я.Маркет: ID кампании (магазина)
+  campaignId  String?
+  /// Я.Маркет: ID кабинета (business)
+  businessId  String?
+  /// Склад продавца для выгрузки остатков (WB/Ozon FBS)
+  warehouseId String?
+  /// Вес канала при пропорциональном распределении остатка
+  stockWeight Float             @default(1)
+  /// Дата окончания действия ключа (WB — 180 дней, Ozon — 3 месяца для новых ключей)
+  apiKeyExpiresAt DateTime?
+  lastSyncAt  DateTime?
+  lastError   String?
   status      IntegrationStatus @default(ACTIVE)
   createdAt   DateTime          @default(now())
   updatedAt   DateTime          @updatedAt
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user  User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  links MarketplaceProductLink[]
 
   @@map("marketplace_integrations")
+}
+
+/// Сопоставление товара продавца с карточкой на маркетплейсе.
+model MarketplaceProductLink {
+  id            String   @id @default(cuid())
+  productId     String
+  integrationId String
+  /// Ozon: product_id; WB: nmID; Я.Маркет: marketSku
+  externalId    String?
+  /// Ozon: offer_id; WB: vendorCode; Я.Маркет: offerId
+  offerId       String
+  /// WB: chrtID размера (обязателен для остатков FBS с 09.02.2026)
+  chrtId        String?
+  barcode       String?
+  /// Последний переданный на площадку остаток
+  lastPushedQty Int?
+  lastSyncedAt  DateTime?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  product     Product                @relation(fields: [productId], references: [id], onDelete: Cascade)
+  integration MarketplaceIntegration @relation(fields: [integrationId], references: [id], onDelete: Cascade)
+
+  @@unique([integrationId, offerId])
+  @@index([productId])
+  @@map("marketplace_product_links")
 }
 
 model ScanSession {
@@ -298,13 +392,8 @@ enum PaymentStatus {
 }
 
 enum PaymentMethod {
-  CARD
-  BANK_TRANSFER
   YOOKASSA
-  TINKOFF
-  SBERBANK
-  PAYPAL
-  STRIPE
+  BANK_TRANSFER
 }
 
 enum SubscriptionStatus {

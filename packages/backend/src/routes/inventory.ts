@@ -1,37 +1,20 @@
 import { Router } from 'express';
-import { inventoryController } from '../controllers/inventoryController';
+import { inventoryController as c } from '../controllers/inventoryController';
 import { authMiddleware } from '../middleware/authMiddleware';
+import { asyncHandler } from '../utils/asyncHandler';
 
 const router = Router();
-
-// Все роуты требуют аутентификации
+const editor = authMiddleware.requireRole(['ADMIN', 'MANAGER', 'EMPLOYEE']);
 router.use(authMiddleware.authenticate);
 
-// Получение списка остатков
-router.get('/', inventoryController.getInventory);
+router.get('/', asyncHandler(c.list));
+router.get('/stats/overview', asyncHandler(c.stats));
+router.get('/alerts/:kind', asyncHandler(c.alerts)); // low-stock | out-of-stock
+router.get('/:id', asyncHandler(c.get));
+router.get('/:id/movements', asyncHandler(c.movements));
+router.put('/:id', editor, asyncHandler(c.update));
+router.post('/:id/adjust', editor, asyncHandler(c.adjust));
+router.post('/:id/reserve', editor, asyncHandler(c.reserve));
+router.post('/:id/unreserve', editor, asyncHandler(c.unreserve));
 
-// Получение остатка по ID
-router.get('/:id', inventoryController.getInventoryItem);
-
-// Обновление остатка
-router.put('/:id', inventoryController.updateInventoryItem);
-
-// Резервирование товара
-router.post('/:id/reserve', inventoryController.reserveStock);
-
-// Снятие резерва
-router.post('/:id/unreserve', inventoryController.unreserveStock);
-
-// Массовое обновление остатков
-router.post('/bulk-update', inventoryController.bulkUpdateInventory);
-
-// Получение статистики по остаткам
-router.get('/stats/overview', inventoryController.getInventoryStats);
-
-// Получение товаров с низким остатком
-router.get('/alerts/low-stock', inventoryController.getLowStockAlerts);
-
-// Получение товаров без остатков
-router.get('/alerts/out-of-stock', inventoryController.getOutOfStockAlerts);
-
-export default router; 
+export default router;

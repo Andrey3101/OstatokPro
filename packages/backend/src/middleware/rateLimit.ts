@@ -1,71 +1,55 @@
 import rateLimit from 'express-rate-limit';
 import { Request, Response } from 'express';
 import { logger } from '../utils/logger';
+import { config } from '../config';
 
-// Базовый rate limiter
 export const createRateLimit = (options: {
   windowMs: number;
   max: number;
   message?: string;
   skipSuccessfulRequests?: boolean;
-  skipFailedRequests?: boolean;
-}) => {
-  return rateLimit({
+}) =>
+  rateLimit({
     ...options,
     standardHeaders: true,
     legacyHeaders: false,
     handler: (req: Request, res: Response) => {
-      logger.warn('Rate limit exceeded', {
-        ip: req.ip,
-        userAgent: req.get('User-Agent'),
-        path: req.path,
-        method: req.method
-      });
-
+      logger.warn('Rate limit exceeded', { ip: req.ip, path: req.path, method: req.method });
       res.status(429).json({
         success: false,
         error: {
-          message: options.message || 'Too many requests, please try again later',
+          message: options.message || 'Слишком много запросов, попробуйте позже',
           code: 'RATE_LIMIT_EXCEEDED',
-          retryAfter: Math.ceil(options.windowMs / 1000)
-        }
+          retryAfter: Math.ceil(options.windowMs / 1000),
+        },
       });
-    }
+    },
   });
-};
 
-// Строгий rate limiter для аутентификации
-export const authRateLimit = createRateLimit({
-  windowMs: 15 * 60 * 1000, // 15 минут
-  max: 5, // 5 попыток входа за 15 минут
-  message: 'Too many login attempts, please try again later',
-  skipSuccessfulRequests: true
-});
-
-// Rate limiter для API
+/** Общий лимит на API (один раз, на уровне приложения). */
 export const apiRateLimit = createRateLimit({
-  windowMs: 15 * 60 * 1000, // 15 минут
-  max: 100, // 100 запросов за 15 минут
-  message: 'Too many API requests, please try again later'
+  windowMs: config.rateLimit.windowMs,
+  max: config.rateLimit.max,
 });
 
-// Rate limiter для сканирования
+/** Защита от перебора паролей: считаются только неуспешные попытки входа/регистрации. */
+export const loginRateLimit = createRateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  message: 'Слишком много попыток входа, попробуйте через 15 минут',
+  skipSuccessfulRequests: true,
+});
+
+/** Сканирование штрихкодов. */
 export const scanRateLimit = createRateLimit({
-  windowMs: 60 * 1000, // 1 минута
-  max: 30, // 30 сканирований в минуту
-  message: 'Too many scan requests, please slow down'
+  windowMs: 60 * 1000,
+  max: 120,
+  message: 'Слишком много сканирований, замедлитесь',
 });
 
-// Rate limiter для создания товаров
-export const productCreationRateLimit = createRateLimit({
-  windowMs: 60 * 1000, // 1 минута
-  max: 10, // 10 товаров в минуту
-  message: 'Too many product creation requests, please slow down'
-});
-
-// Rate limiter для маркетплейсов
+/** Ручной запуск синхронизации с маркетплейсами (лимиты площадок ограничены). */
 export const marketplaceRateLimit = createRateLimit({
-  windowMs: 60 * 1000, // 1 минута
-  max: 20, // 20 запросов к маркетплейсам в минуту
-  message: 'Too many marketplace requests, please slow down'
+  windowMs: 60 * 1000,
+  max: 10,
+  message: 'Слишком частый запуск синхронизации',
 });

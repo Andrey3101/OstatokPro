@@ -1,9 +1,7 @@
-import * as XLSX from 'xlsx';
-import * as csvWriter from 'csv-writer';
-import { PrismaClient } from '@prisma/client';
+import ExcelJS from 'exceljs';
 import { logger } from '../utils/logger';
 
-const prisma = new PrismaClient();
+import { prisma } from '../database/connection';
 
 export interface ExportOptions {
   format: 'excel' | 'csv';
@@ -224,151 +222,60 @@ export class ExportService {
   }
 
   // Экспорт заказов
-  static async exportOrders(
-    userId: string,
-    companyId: string,
-    options: ExportOptions
-  ): Promise<Buffer> {
-    try {
-      logger.info('Starting orders export', { userId, companyId, options });
-
-      const whereClause: any = {
-        companyId
-      };
-
-      if (options.dateRange) {
-        whereClause.createdAt = {
-          gte: options.dateRange.start,
-          lte: options.dateRange.end
-        };
-      }
-
-      const orders = await (prisma.order as any).findMany({
-        where: whereClause,
-        include: {
-          customer: {
-            select: {
-              name: true,
-              email: true
-            }
-          },
-          items: {
-        include: {
-              product: {
-                select: {
-                  name: true,
-                  sku: true
-                }
-              }
-            }
-          }
-        },
-        orderBy: {
-          createdAt: 'desc'
-        }
-      });
-
-      const exportData: OrderExportData[] = orders.map((order: any) => ({
-        id: order.id,
-        orderNumber: order.orderNumber || '',
-        customerName: order.customer?.name || '',
-        customerEmail: order.customer?.email || '',
-        totalAmount: order.totalAmount || 0,
-        status: order.status || '',
-        paymentStatus: order.paymentStatus || '',
-        shippingAddress: order.shippingAddress || '',
-        items: order.items?.map((item: any) => ({
-          productName: item.product?.name || '',
-          sku: item.product?.sku || '',
-          quantity: item.quantity || 0,
-          price: item.price || 0,
-          total: (item.quantity || 0) * (item.price || 0)
-        })) || [],
-        createdAt: order.createdAt?.toISOString() || new Date().toISOString()
-      }));
-
-      if (options.format === 'excel') {
-        return this.exportToExcel(exportData, 'Заказы');
-      } else {
-        return this.exportToCSV(exportData, 'orders');
-      }
-
-    } catch (error) {
-      logger.error('Orders export error:', error);
-      throw new Error('Ошибка при экспорте заказов');
-    }
+  static async exportOrders(userId: string, _companyId: string, options: ExportOptions): Promise<Buffer> {
+    logger.info('Starting orders export', { userId, options });
+    const orders = await prisma.order.findMany({
+      where: {
+        userId,
+        ...(options.dateRange ? { orderedAt: { gte: options.dateRange.start, lte: options.dateRange.end } } : {}),
+      },
+      orderBy: { orderedAt: 'desc' },
+      take: 50_000,
+    });
+    const exportData = orders.map((o) => ({
+      orderNumber: o.externalId ?? o.id,
+      marketplace: o.marketplace ?? '',
+      scheme: o.scheme ?? '',
+      status: o.status,
+      totalAmount: o.totalAmount ?? 0,
+      currency: o.currency,
+      items: Array.isArray(o.items)
+        ? (o.items as Array<{ offerId?: string; quantity?: number }>).map((i) => `${i.offerId ?? '?'} × ${i.quantity ?? 1}`).join(', ')
+        : '',
+      orderedAt: o.orderedAt ?? o.createdAt,
+    }));
+    return options.format === 'excel' ? this.exportToExcel(exportData, 'Заказы') : this.exportToCSV(exportData, 'orders');
   }
 
-  // Экспорт в Excel
-  private static exportToExcel(data: any[], sheetName: string): Buffer {
-    try {
-      const worksheet = XLSX.utils.json_to_sheet(data);
-      const workbook = XLSX.utils.book_new();
-      
-      XLSX.utils.book_append_sheet(workbook, worksheet, sheetName);
-      
-      // Добавляем форматирование
-      const range = XLSX.utils.decode_range(worksheet['!ref'] || 'A1');
-      
-      // Форматируем заголовки
-      for (let col = range.s.c; col <= range.e.c; col++) {
-        const cellAddress = XLSX.utils.encode_cell({ r: 0, c: col });
-        if (worksheet[cellAddress]) {
-          worksheet[cellAddress].s = {
-            font: { bold: true },
-            fill: { fgColor: { rgb: 'E6E6FA' } },
-            alignment: { horizontal: 'center' }
-          };
-        }
-      }
-
-      const buffer = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' });
-      return Buffer.from(buffer);
-    } catch (error) {
-      logger.error('Excel export error:', error);
-      throw new Error('Ошибка при создании Excel файла');
-    }
+  // Экспорт в Excel (exceljs; пакет xlsx@0.18 с npm не обновляется и содержит уязвимости)
+  private static async exportToExcel(data: any[], sheetName: string): Promise<Buffer> {
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet(sheetName.slice(0, 31));
+    const keys = data.length ? Object.keys(data[0]) : [];
+    sheet.columns = keys.map((key) => ({ header: key, key, width: Math.min(Math.max(key.length + 2, 12), 50) }));
+    data.forEach((row) => sheet.addRow(row));
+    const header = sheet.getRow(1);
+    header.font = { bold: true };
+    header.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE6E6FA' } };
+    header.alignment = { horizontal: 'center' };
+    sheet.views = [{ state: 'frozen', ySplit: 1 }];
+    return Buffer.from(await workbook.xlsx.writeBuffer());
   }
 
-  // Экспорт в CSV
+  // Экспорт в CSV (разделитель «;», BOM — корректно открывается в Excel; защита от CSV-инъекций)
   private static exportToCSV(data: any[], _filename: string): Buffer {
-    try {
-      if (data.length === 0) {
-        return Buffer.from('');
-      }
-
-      const headers = Object.keys(data[0]).map(key => ({
-        id: key,
-        title: this.getFieldTitle(key)
-      }));
-
-      // Создаем CSV writer (не используется, но нужен для типов)
-      void csvWriter.createObjectCsvWriter({
-        path: 'temp.csv',
-        header: headers
-      });
-
-      // Создаем CSV строку вручную
-      let csvContent = headers.map(h => h.title).join(',') + '\n';
-      
-      data.forEach(row => {
-        const values = headers.map(header => {
-          const value = row[header.id];
-          if (value === null || value === undefined) return '';
-        if (typeof value === 'string' && value.includes(',')) {
-            return `"${value.replace(/"/g, '""')}"`;
-        }
-        return value;
-      });
-        csvContent += values.join(',') + '\n';
-      });
-
-      return Buffer.from(csvContent, 'utf-8');
-    } catch (error) {
-      logger.error('CSV export error:', error);
-      throw new Error('Ошибка при создании CSV файла');
-    }
+    if (data.length === 0) return Buffer.from('\uFEFF', 'utf-8');
+    const keys = Object.keys(data[0]);
+    const cell = (value: unknown): string => {
+      if (value === null || value === undefined) return '';
+      let str = value instanceof Date ? value.toISOString() : String(value);
+      if (/^[=+\-@\t\r]/.test(str)) str = `'${str}`;
+      return /[";\n\r]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
+    };
+    const lines = [keys.map((k) => cell(this.getFieldTitle(k))).join(';'), ...data.map((row) => keys.map((k) => cell(row[k])).join(';'))];
+    return Buffer.from('\uFEFF' + lines.join('\r\n'), 'utf-8');
   }
+
 
   // Получение заголовков полей
   private static getFieldTitle(field: string): string {

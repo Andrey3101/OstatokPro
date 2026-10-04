@@ -1,1 +1,0 @@
-﻿import { logger } from '../utils/logger'; export class InventoryMonitoringService { static startInventoryMonitoring(): void { setInterval(() => logger.info('Checking inventory levels...'), 30 * 60 * 1000); logger.info('Inventory monitoring started'); } }

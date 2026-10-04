@@ -1,26 +1,20 @@
 import { Router } from 'express';
-import { productController } from '../controllers/productController';
+import { productController as c } from '../controllers/productController';
 import { authMiddleware } from '../middleware/authMiddleware';
-import { apiRateLimit } from '../middleware/rateLimit';
+import { asyncHandler } from '../utils/asyncHandler';
 
 const router = Router();
-
-// Применяем аутентификацию ко всем маршрутам
+const editor = authMiddleware.requireRole(['ADMIN', 'MANAGER']);
 router.use(authMiddleware.authenticate);
 
-// Получение списка продуктов
-router.get('/', apiRateLimit, productController.getAllProducts as any);
+router.get('/', asyncHandler(c.list));
+router.get('/stats/overview', asyncHandler(c.stats));
+router.get('/search', asyncHandler(c.findByBarcode)); // ?barcode=
+router.post('/', editor, asyncHandler(c.create));
+router.post('/bulk-delete', editor, asyncHandler(c.bulkRemove));
+router.get('/:id', asyncHandler(c.get));
+router.put('/:id', editor, asyncHandler(c.update));
+router.delete('/:id', editor, asyncHandler(c.remove));
+router.post('/:id/calculations', editor, asyncHandler(c.recalculate));
 
-// Получение продукта по ID
-router.get('/:id', apiRateLimit, productController.getProductById as any);
-
-// Создание нового продукта
-router.post('/', apiRateLimit, productController.createProduct as any);
-
-// Обновление продукта
-router.put('/:id', apiRateLimit, productController.updateProduct as any);
-
-// Удаление продукта
-router.delete('/:id', apiRateLimit, productController.deleteProduct as any);
-
-export default router; 
+export default router;

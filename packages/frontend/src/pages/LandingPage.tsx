@@ -32,33 +32,33 @@ export const LandingPage: React.FC = () => {
   const features = [
     {
       icon: <CubeIcon className="h-8 w-8" />,
-      title: 'Управление остатками',
-      description: 'Отслеживайте товарные остатки в реальном времени с автоматическими уведомлениями'
+      title: 'Единый остаток',
+      description: 'Один склад — три маркетплейса: остаток пересчитывается и выгружается на WB, Ozon и Яндекс Маркет автоматически, со страховым буфером от двойных продаж'
     },
     {
       icon: <TruckIcon className="h-8 w-8" />,
-      title: 'Управление заказами',
-      description: 'Обрабатывайте заказы, отслеживайте статусы и управляйте доставкой'
+      title: 'Заказы со всех площадок',
+      description: 'FBS, FBO и DBS-заказы в одном списке; списание и возврат остатка без дублей'
     },
     {
       icon: <ChartBarIcon className="h-8 w-8" />,
-      title: 'Аналитика и отчеты',
-      description: 'Получайте детальную аналитику по продажам, прибыли и эффективности'
+      title: 'Юнит-экономика 2026',
+      description: 'Прибыль, маржа и цена безубыточности с учётом комиссий, логистики, возвратов и налогов: НДС 22%, УСН 5/7%, НПД'
     },
     {
       icon: <UserGroupIcon className="h-8 w-8" />,
-      title: 'Управление клиентами',
-      description: 'Ведите базу клиентов, отслеживайте историю заказов и предпочтения'
+      title: 'Прогноз out-of-stock',
+      description: 'Сколько дней хватит остатка, точка заказа и рекомендуемый объём закупки по каждому товару'
     },
     {
       icon: <CogIcon className="h-8 w-8" />,
-      title: 'Интеграции',
-      description: 'Подключение к Wildberries, Ozon, Яндекс.Маркет и другим площадкам'
+      title: 'Сканер и «Честный знак»',
+      description: 'Приёмка, отгрузка и инвентаризация сканером; распознавание кодов маркировки DataMatrix'
     },
     {
       icon: <ShieldCheckIcon className="h-8 w-8" />,
-      title: 'Безопасность',
-      description: 'Защита данных, шифрование и контроль доступа для вашего бизнеса'
+      title: 'Данные в России',
+      description: 'Ключи маркетплейсов шифруются (AES-256), персональные данные покупателей не хранятся, AI — на российской LLM'
     }
   ];
 
@@ -119,8 +119,8 @@ export const LandingPage: React.FC = () => {
             <span className="text-blue-600 dark:text-blue-400 block">как профессионал</span>
           </h1>
           <p className="text-xl text-gray-600 dark:text-gray-300 mb-8 max-w-3xl mx-auto">
-            OstatokPro - это комплексная система управления товарными остатками, 
-            заказами и аналитикой для малого и среднего бизнеса
+            OstatokPro — сервис для продавцов Wildberries, Ozon и Яндекс Маркета: единый остаток,
+            заказы, юнит-экономика и прогноз закупок в одном окне. 14 дней бесплатно.
           </p>
           <div className="flex flex-col sm:flex-row gap-4 justify-center">
             <AccessibleButton
@@ -232,7 +232,7 @@ export const LandingPage: React.FC = () => {
             Готовы оптимизировать свой бизнес?
           </h2>
           <p className="text-xl text-blue-100 mb-8">
-            Присоединяйтесь к тысячам компаний, которые уже используют OstatokPro
+            14 дней полного доступа без привязки карты
           </p>
           <AccessibleButton
             variant="secondary"
@@ -267,35 +267,24 @@ export const LandingPage: React.FC = () => {
               <h3 className="text-lg font-semibold mb-4">Продукт</h3>
               <ul className="space-y-2 text-gray-400">
                 <li><a href="#features" className="hover:text-white transition-colors">Возможности</a></li>
-                <li><a href="#" className="hover:text-white transition-colors">Цены</a></li>
-                <li><a href="#" className="hover:text-white transition-colors">Демо</a></li>
+                <li><a href="/register" className="hover:text-white transition-colors">Тарифы: от 990 ₽/мес</a></li>
               </ul>
             </div>
-            
             <div>
               <h3 className="text-lg font-semibold mb-4">Поддержка</h3>
               <ul className="space-y-2 text-gray-400">
-                <li><a href="#" className="hover:text-white transition-colors">Документация</a></li>
-                <li><a href="#" className="hover:text-white transition-colors">Контакты</a></li>
-                <li><a href="#" className="hover:text-white transition-colors">FAQ</a></li>
-              </ul>
-            </div>
-            
-            <div>
-              <h3 className="text-lg font-semibold mb-4">Компания</h3>
-              <ul className="space-y-2 text-gray-400">
-                <li><a href="#" className="hover:text-white transition-colors">О нас</a></li>
-                <li><a href="#" className="hover:text-white transition-colors">Блог</a></li>
-                <li><a href="#" className="hover:text-white transition-colors">Карьера</a></li>
+                <li>Telegram-бот: команды /status, /stock, /sync</li>
               </ul>
             </div>
           </div>
           
           <div className="border-t border-gray-800 mt-8 pt-8 text-center text-gray-400">
-            <p>&copy; 2024 OstatokPro. Все права защищены.</p>
+            <p>&copy; {new Date().getFullYear()} OstatokPro. Все права защищены.</p>
           </div>
         </div>
       </footer>
     </div>
   );
-}; 
+};
+
+export default LandingPage;

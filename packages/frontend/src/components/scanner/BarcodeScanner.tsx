@@ -190,10 +190,10 @@ export const BarcodeScanner: React.FC = () => {
     try {
       await navigator.clipboard.writeText(code);
       // Показываем уведомление об успехе
-      alert('Код скопирован в буфер обмена');
+      toast.success('Код скопирован в буфер обмена');
     } catch (err) {
       console.error('Failed to copy:', err);
-      alert('Не удалось скопировать код');
+      toast.error('Не удалось скопировать код');
     }
   };
 
@@ -211,14 +211,11 @@ export const BarcodeScanner: React.FC = () => {
   const printLabel = async (barcode: string) => {
     try {
       // Получаем информацию о товаре по штрих-коду
-      const productResponse = await productService.searchProductByBarcode(barcode);
-      
-      if (!productResponse.success || !productResponse.data) {
+      const product = await productService.findByBarcode(barcode).catch(() => null);
+      if (!product) {
         toast.error('Товар не найден');
         return;
       }
-
-      const product = productResponse.data;
       
       // Печатаем этикетку для товара
       const printResponse = await labelService.printProductLabel({

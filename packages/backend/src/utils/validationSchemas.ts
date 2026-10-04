@@ -70,8 +70,8 @@ export const scanSchemas = {
     name: z.string().min(1, 'Название сессии обязательно').max(100, 'Название слишком длинное'),
     description: z.string().max(500, 'Описание слишком длинное').optional(),
     warehouseId: z.string().min(1, 'ID склада обязателен').optional(),
-    type: z.enum(['INVENTORY', 'RECEIVING', 'SHIPPING'], {
-      errorMap: () => ({ message: 'Тип сессии должен быть INVENTORY, RECEIVING или SHIPPING' })
+    type: z.enum(['INVENTORY', 'RECEIVING', 'SHIPPING', 'RETURN', 'WRITE_OFF'], {
+      errorMap: () => ({ message: 'Тип сессии: INVENTORY, RECEIVING, SHIPPING, RETURN или WRITE_OFF' })
     }).optional()
   }),
 
@@ -79,7 +79,9 @@ export const scanSchemas = {
     sessionId: z.string().min(1, 'ID сессии обязателен'),
     barcode: z.string()
       .min(1, 'Штрих-код обязателен')
-      .regex(/^[0-9A-Za-z_-]+$/, 'Некорректный формат штрих-кода'),
+      .max(300, 'Слишком длинный код')
+      // EAN/UPC/Code128 и коды маркировки «Честный знак» (DataMatrix, включая разделитель GS)
+      .regex(/^[\x1d\x20-\x7e]+$/, 'Некорректный формат штрих-кода'),
     quantity: z.number()
       .int('Количество должно быть целым числом')
       .positive('Количество должно быть положительным')

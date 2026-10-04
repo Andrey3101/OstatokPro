@@ -1,165 +1,82 @@
-import { apiClient } from './apiClient';
-import { 
-  Product,
-  CreateProductRequest,
-  UpdateProductRequest,
-  ProductFilters,
-  ApiResponse,
-  ListResponse
-} from '@ostatokpro/shared';
+import { apiClient, ApiResponse } from './apiClient';
 
-// Response types using unified ApiResponse
-export interface ProductResponse extends ApiResponse<Product> {}
-export interface ProductsResponse extends ListResponse<Product> {}
-export interface CreateProductResponse extends ApiResponse<Product> {}
-export interface UpdateProductResponse extends ApiResponse<Product> {}
-export interface DeleteProductResponse extends ApiResponse<{ message: string }> {}
+export interface Product {
+  id: string;
+  sku: string;
+  name: string;
+  barcode: string | null;
+  description: string | null;
+  status: string;
+  costPrice: number | null;
+  sellingPrice: number | null;
+  marketplaceCommission: number | null;
+  packagingCost: number | null;
+  shippingCost: number | null;
+  totalCost: number | null;
+  recommendedPrice: number | null;
+  profitMargin: number | null;
+  netProfit: number | null;
+  leadTimeDays: number | null;
+  inventory: { quantity: number; availableQuantity: number; reservedQuantity: number; lastUpdated: string } | null;
+  marketplaces: Array<{ integrationId: string; offerId: string; lastPushedQty: number | null }>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ProductInput {
+  sku: string;
+  name: string;
+  barcode?: string | null;
+  description?: string | null;
+  costPrice?: number | null;
+  sellingPrice?: number | null;
+  marketplaceCommission?: number | null;
+  packagingCost?: number | null;
+  shippingCost?: number | null;
+  leadTimeDays?: number | null;
+  initialQuantity?: number;
+}
+
+export interface Paginated<T> {
+  data: T[];
+  pagination: { page: number; limit: number; total: number; totalPages: number; hasNext: boolean; hasPrev: boolean };
+}
 
 export const productService = {
-  // Получить все продукты с фильтрацией
-  async getProducts(filters?: ProductFilters): Promise<ProductsResponse> {
-    const params = new URLSearchParams();
-    
-    if (filters) {
-      if (filters.category) params.append('category', filters.category);
-      if (filters.brand) params.append('brand', filters.brand);
-      if (filters.priceMin) params.append('priceMin', filters.priceMin.toString());
-      if (filters.priceMax) params.append('priceMax', filters.priceMax.toString());
-      if (filters.inStock !== undefined) params.append('inStock', filters.inStock.toString());
-      if (filters.search) params.append('search', filters.search);
-      if (filters.limit) params.append('limit', filters.limit.toString());
-      if (filters.offset) params.append('offset', filters.offset.toString());
-    }
-
-    const response = await apiClient.get<ProductsResponse>(`/products?${params.toString()}`);
-    return response.data;
+  async list(params: { page?: number; limit?: number; search?: string; sortBy?: string; sortOrder?: 'asc' | 'desc' } = {}): Promise<Paginated<Product>> {
+    const { data } = await apiClient.get<ApiResponse<Paginated<Product>>>('/products', { params });
+    return data.data;
   },
-
-  // Получить продукт по ID
-  async getProduct(id: string): Promise<ProductResponse> {
-    const response = await apiClient.get<ProductResponse>(`/products/${id}`);
-    return response.data;
+  async get(id: string): Promise<Product> {
+    const { data } = await apiClient.get<ApiResponse<{ product: Product }>>(`/products/${id}`);
+    return data.data.product;
   },
-
-  // Создать новый продукт
-  async createProduct(data: CreateProductRequest): Promise<CreateProductResponse> {
-    const response = await apiClient.post<CreateProductResponse>('/products', data);
-    return response.data;
+  async create(input: ProductInput): Promise<Product> {
+    const { data } = await apiClient.post<ApiResponse<{ product: Product }>>('/products', input);
+    return data.data.product;
   },
-
-  // Обновить продукт
-  async updateProduct(id: string, data: UpdateProductRequest): Promise<UpdateProductResponse> {
-    const response = await apiClient.put<UpdateProductResponse>(`/products/${id}`, data);
-    return response.data;
+  async update(id: string, input: Partial<ProductInput>): Promise<Product> {
+    const { data } = await apiClient.put<ApiResponse<{ product: Product }>>(`/products/${id}`, input);
+    return data.data.product;
   },
-
-  // Удаление продукта
-  async deleteProduct(id: string): Promise<void> {
+  async remove(id: string): Promise<void> {
     await apiClient.delete(`/products/${id}`);
   },
-
-  // Обновление расчетов прибыльности
-  async updateCalculations(productId: string): Promise<void> {
-    await apiClient.post(`/products/${productId}/calculations`);
+  async bulkRemove(ids: string[]): Promise<number> {
+    const { data } = await apiClient.post<ApiResponse<{ deleted: number }>>('/products/bulk-delete', { ids });
+    return data.data.deleted;
   },
-
-  // Массовое обновление продуктов
-  async bulkUpdateProducts(updates: Array<{ id: string; data: Partial<CreateProductRequest> }>): Promise<Product[]> {
-    const response = await apiClient.patch('/products/bulk', { updates });
-    return response.data.products || response.data;
+  /** Пересчёт себестоимости, прибыли и рекомендованной цены по налоговым настройкам компании. */
+  async recalculate(id: string, targetMarginPercent = 20): Promise<Product> {
+    const { data } = await apiClient.post<ApiResponse<{ product: Product }>>(`/products/${id}/calculations`, { targetMarginPercent });
+    return data.data.product;
   },
-
-  // Массовое удаление продуктов
-  async bulkDeleteProducts(productIds: string[]): Promise<void> {
-    await apiClient.delete('/products/bulk', { data: { productIds } });
+  async stats(): Promise<{ total: number; active: number; withoutCost: number; linkedToMarketplaces: number }> {
+    const { data } = await apiClient.get('/products/stats/overview');
+    return data.data;
   },
-
-  // Загрузка изображений
-  async uploadImages(productId: string, files: File[]): Promise<string[]> {
-    const formData = new FormData();
-    files.forEach(file => {
-      formData.append('images', file);
-    });
-
-    const response = await apiClient.post(`/products/${productId}/images`, formData, {
-      headers: {
-        'Content-Type': 'multipart/form-data'
-      }
-    });
-
-    return response.data.images || response.data;
+  async findByBarcode(barcode: string): Promise<Product> {
+    const { data } = await apiClient.get<ApiResponse<Product>>('/products/search', { params: { barcode } });
+    return data.data;
   },
-
-  // Удаление изображения
-  async deleteImage(productId: string, imageId: string): Promise<void> {
-    await apiClient.delete(`/products/${productId}/images/${imageId}`);
-  },
-
-  // Экспорт продуктов
-  async exportProducts(options: {
-    format: 'excel' | 'csv';
-    type?: 'inventory' | 'procurement' | 'shipment' | 'profit';
-    includeCalculations?: boolean;
-  }): Promise<Blob> {
-    const params = new URLSearchParams();
-    params.append('format', options.format);
-    if (options.type) params.append('type', options.type);
-    if (options.includeCalculations) params.append('includeCalculations', 'true');
-
-    const response = await apiClient.get(`/products/export?${params.toString()}`, {
-      responseType: 'blob'
-    });
-
-    return response.data;
-  },
-
-  // Импорт продуктов
-  async importProducts(file: File): Promise<{ success: number; errors: string[] }> {
-    const formData = new FormData();
-    formData.append('file', file);
-
-    const response = await apiClient.post('/products/import', formData, {
-      headers: {
-        'Content-Type': 'multipart/form-data'
-      }
-    });
-
-    return response.data;
-  },
-
-  // Получение статистики
-  async getStats(): Promise<any> {
-    const response = await apiClient.get('/products/stats/overview');
-    return response.data;
-  },
-
-  // Получение товаров с низким остатком
-  async getLowStockProducts(threshold: number = 10): Promise<Product[]> {
-    const response = await apiClient.get(`/products/low-stock?threshold=${threshold}`);
-    return response.data.products || response.data;
-  },
-
-  // Получение популярных товаров
-  async getPopularProducts(limit: number = 10): Promise<Product[]> {
-    const response = await apiClient.get(`/products/popular?limit=${limit}`);
-    return response.data.products || response.data;
-  },
-
-  // Получение категорий
-  async getCategories(): Promise<string[]> {
-    const response = await apiClient.get('/products/categories');
-    return response.data.categories || response.data;
-  },
-
-  // Получение брендов
-  async getBrands(): Promise<string[]> {
-    const response = await apiClient.get('/products/brands');
-    return response.data.brands || response.data;
-  },
-
-  // Поиск товара по штрих-коду
-  async searchProductByBarcode(barcode: string): Promise<ProductResponse> {
-    const response = await apiClient.get<ProductResponse>(`/products/search?barcode=${barcode}`);
-    return response.data;
-  }
-}; 
+};

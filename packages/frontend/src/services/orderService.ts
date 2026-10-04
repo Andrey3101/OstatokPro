@@ -1,56 +1,45 @@
 import { apiClient } from './apiClient';
-import { 
-  Order,
-  OrderItem,
-  CreateOrderRequest,
-  UpdateOrderRequest,
-  ApiResponse,
-  ListResponse
-} from '@ostatokpro/shared';
 
-// Response types using unified ApiResponse
-export interface OrderResponse extends ApiResponse<Order> {}
-export interface OrdersResponse extends ListResponse<Order> {}
-export interface CreateOrderResponse extends ApiResponse<Order> {}
-export interface UpdateOrderResponse extends ApiResponse<Order> {}
-export interface DeleteOrderResponse extends ApiResponse<{ message: string }> {}
+export interface OrderItem {
+  offerId?: string;
+  externalProductId?: string;
+  chrtId?: string;
+  name?: string;
+  quantity: number;
+  price?: number;
+}
+
+export interface Order {
+  id: string;
+  externalId: string | null;
+  marketplace: string | null;
+  scheme: string | null;
+  status: string;
+  totalAmount: number | null;
+  currency: string;
+  items: OrderItem[] | null;
+  orderedAt: string | null;
+  stockApplied: boolean;
+  createdAt: string;
+}
+
+export interface OrderFilters {
+  page?: number;
+  limit?: number;
+  marketplace?: 'WILDBERRIES' | 'OZON' | 'YANDEX_MARKET';
+  status?: string;
+  search?: string;
+  from?: string;
+  to?: string;
+}
 
 export const orderService = {
-  // Получение списка заказов
-  async getOrders(): Promise<OrdersResponse> {
-    const response = await apiClient.get('/api/orders');
-    return response.data;
+  async list(filters: OrderFilters = {}): Promise<{ items: Order[]; pagination: { page: number; limit: number; total: number; pages: number } }> {
+    const { data } = await apiClient.get('/orders', { params: filters });
+    return { items: data.data, pagination: data.pagination };
   },
-
-  // Получение заказа по ID
-  async getOrderById(id: string): Promise<OrderResponse> {
-    const response = await apiClient.get(`/api/orders/${id}`);
-    return response.data;
+  async get(id: string): Promise<Order> {
+    const { data } = await apiClient.get(`/orders/${id}`);
+    return data.data;
   },
-
-  // Создание нового заказа
-  async createOrder(data: CreateOrderRequest): Promise<CreateOrderResponse> {
-    const response = await apiClient.post('/api/orders', data);
-    return response.data;
-  },
-
-  // Обновление заказа
-  async updateOrder(id: string, data: UpdateOrderRequest): Promise<UpdateOrderResponse> {
-    const response = await apiClient.put(`/api/orders/${id}`, data);
-    return response.data;
-  },
-
-  // Удаление заказа
-  async deleteOrder(id: string): Promise<DeleteOrderResponse> {
-    const response = await apiClient.delete(`/api/orders/${id}`);
-    return response.data;
-  },
-
-  // Массовое удаление заказов
-  async bulkDeleteOrders(orderIds: string[]): Promise<DeleteOrderResponse> {
-    const response = await apiClient.delete('/api/orders/bulk', {
-      data: { orderIds }
-    });
-    return response.data;
-  }
-}; 
+};

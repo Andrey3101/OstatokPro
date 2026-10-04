@@ -1,342 +1,170 @@
-import React, { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import React, { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import LoadingSpinner from '../components/common/LoadingSpinner';
+import { analyticsService, FORECAST_LABEL, MARKETPLACE_LABEL, rub } from '../services/analyticsService';
 
-interface AnalyticsData {
-  revenue: {
-    total: number;
-    growth: number;
-    daily: Array<{ date: string; amount: number }>;
-  };
-  orders: {
-    total: number;
-    growth: number;
-    daily: Array<{ date: string; count: number }>;
-  };
-  products: {
-    total: number;
-    topSelling: Array<{ name: string; sales: number; revenue: number }>;
-  };
-  customers: {
-    total: number;
-    new: number;
-    returning: number;
-  };
-  inventory: {
-    totalValue: number;
-    lowStock: number;
-    turnover: number;
-  };
-}
+const PERIODS = [
+  { id: 'week', label: '7 дней' },
+  { id: 'month', label: '30 дней' },
+  { id: 'quarter', label: '90 дней' },
+];
 
-interface ChartData {
-  labels: string[];
-  datasets: Array<{
-    label: string;
-    data: number[];
-    borderColor: string;
-    backgroundColor: string;
-    fill?: boolean;
-  }>;
-}
+/** Простая столбчатая диаграмма без сторонних библиотек. */
+const Bars: React.FC<{ points: Array<{ date: string; revenue: number; orders: number }> }> = ({ points }) => {
+  const max = Math.max(1, ...points.map((p) => p.revenue));
+  return (
+    <div className="flex items-end gap-[2px] h-48" role="img" aria-label="Выручка по дням">
+      {points.map((p) => (
+        <div
+          key={p.date}
+          className="flex-1 bg-blue-500/80 hover:bg-blue-600 rounded-t"
+          style={{ height: `${Math.max(2, (p.revenue / max) * 100)}%` }}
+          title={`${new Date(p.date).toLocaleDateString('ru-RU')}: ${rub(p.revenue)}, заказов ${p.orders}`}
+        />
+      ))}
+    </div>
+  );
+};
 
 const AnalyticsPage: React.FC = () => {
-  const [timeRange, setTimeRange] = useState<'7d' | '30d' | '90d' | '1y'>('30d');
-  const [activeChart, setActiveChart] = useState<'revenue' | 'orders' | 'products'>('revenue');
-
-  // Fetch analytics data
-  const { data: analytics, isLoading } = useQuery({
-    queryKey: ['analytics', timeRange],
-    queryFn: async (): Promise<AnalyticsData> => {
-      const response = await fetch(`/api/analytics?timeRange=${timeRange}`, {
-        headers: {
-          'Authorization': `Bearer ${localStorage.getItem('token')}`,
-          'Content-Type': 'application/json'
-        }
-      });
-      
-      if (!response.ok) {
-        throw new Error('Failed to fetch analytics data');
-      }
-      
-      return response.json();
-    }
-  });
-
-  const formatCurrency = (amount: number) => {
-    return new Intl.NumberFormat('ru-RU', {
-      style: 'currency',
-      currency: 'RUB',
-      minimumFractionDigits: 0
-    }).format(amount);
-  };
-
-  const formatNumber = (num: number) => {
-    return new Intl.NumberFormat('ru-RU').format(num);
-  };
-
-  const getGrowthColor = (growth: number) => {
-    return growth >= 0 ? 'text-green-600' : 'text-red-600';
-  };
-
-  const getGrowthIcon = (growth: number) => {
-    return growth >= 0 ? '📈' : '📉';
-  };
-
-  if (isLoading) {
-    return (
-      <div className="container mx-auto px-4 py-8">
-        <div className="flex items-center justify-center h-64">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600"></div>
-        </div>
-      </div>
-    );
-  }
+  const [period, setPeriod] = useState('month');
+  const [leadTime, setLeadTime] = useState(14);
+  const overview = useQuery({ queryKey: ['overview', period], queryFn: () => analyticsService.overview(period) });
+  const sales = useQuery({ queryKey: ['sales', period], queryFn: () => analyticsService.sales(period) });
+  const forecast = useQuery({ queryKey: ['stock-forecast', leadTime], queryFn: () => analyticsService.stockForecast({ leadTime }) });
+  const profit = useQuery({ queryKey: ['profitability'], queryFn: analyticsService.profitability });
 
   return (
-    <div className="container mx-auto px-4 py-8">
-      {/* Header */}
-      <div className="mb-8">
-        <div className="flex justify-between items-center">
-          <div>
-            <h1 className="text-3xl font-bold text-gray-900 mb-2">Аналитика</h1>
-            <p className="text-gray-600">Анализ продаж, клиентов и эффективности бизнеса</p>
-          </div>
-          <div className="flex items-center space-x-4">
-            <select
-              value={timeRange}
-              onChange={(e) => setTimeRange(e.target.value as any)}
-              className="px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+    <div className="container mx-auto px-4 py-8 space-y-8">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <h1 className="text-3xl font-bold text-gray-900 dark:text-white">Аналитика</h1>
+        <div className="inline-flex rounded-lg bg-gray-100 dark:bg-gray-800 p-1">
+          {PERIODS.map((p) => (
+            <button
+              key={p.id}
+              onClick={() => setPeriod(p.id)}
+              className={`px-3 py-1.5 rounded-md text-sm ${period === p.id ? 'bg-white dark:bg-gray-700 shadow font-medium' : 'text-gray-600'}`}
             >
-              <option value="7d">Последние 7 дней</option>
-              <option value="30d">Последние 30 дней</option>
-              <option value="90d">Последние 90 дней</option>
-              <option value="1y">Последний год</option>
-            </select>
-            <button className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors">
-              📊 Экспорт отчета
+              {p.label}
             </button>
-          </div>
+          ))}
         </div>
       </div>
 
-      {/* Key Metrics */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
-        <div className="bg-white p-6 rounded-lg shadow-lg border-l-4 border-green-500">
-          <div className="flex items-center justify-between">
-            <div>
-              <h3 className="text-lg font-semibold text-gray-900 mb-2">Выручка</h3>
-              <p className="text-3xl font-bold text-green-600">{formatCurrency(analytics?.revenue.total || 0)}</p>
-              <div className="flex items-center mt-2">
-                <span className={`text-sm font-medium ${getGrowthColor(analytics?.revenue.growth || 0)}`}>
-                  {getGrowthIcon(analytics?.revenue.growth || 0)} {Math.abs(analytics?.revenue.growth || 0)}%
-                </span>
-                <span className="text-sm text-gray-500 ml-2">к прошлому периоду</span>
-              </div>
-            </div>
-            <div className="p-3 bg-green-100 rounded-full">
-              <span className="text-2xl">��</span>
-            </div>
+      <section className="modern-card p-6">
+        <div className="flex flex-wrap gap-8 mb-4">
+          <div>
+            <p className="text-sm text-gray-500">Выручка</p>
+            <p className="text-2xl font-bold">{overview.data ? rub(overview.data.revenue) : '—'}</p>
           </div>
+          <div>
+            <p className="text-sm text-gray-500">Заказы</p>
+            <p className="text-2xl font-bold">{overview.data?.orders ?? '—'}</p>
+          </div>
+          {overview.data?.byMarketplace.map((m) => (
+            <div key={m.marketplace ?? 'other'}>
+              <p className="text-sm text-gray-500">{MARKETPLACE_LABEL[m.marketplace ?? ''] ?? 'Прочее'}</p>
+              <p className="text-lg font-semibold">
+                {rub(m.revenue)} <span className="text-sm font-normal text-gray-500">/ {m.orders} зак.</span>
+              </p>
+            </div>
+          ))}
         </div>
+        {sales.isLoading ? <LoadingSpinner size="sm" /> : <Bars points={sales.data ?? []} />}
+      </section>
 
-        <div className="bg-white p-6 rounded-lg shadow-lg border-l-4 border-blue-500">
-          <div className="flex items-center justify-between">
-            <div>
-              <h3 className="text-lg font-semibold text-gray-900 mb-2">Заказы</h3>
-              <p className="text-3xl font-bold text-blue-600">{formatNumber(analytics?.orders.total || 0)}</p>
-              <div className="flex items-center mt-2">
-                <span className={`text-sm font-medium ${getGrowthColor(analytics?.orders.growth || 0)}`}>
-                  {getGrowthIcon(analytics?.orders.growth || 0)} {Math.abs(analytics?.orders.growth || 0)}%
-                </span>
-                <span className="text-sm text-gray-500 ml-2">к прошлому периоду</span>
-              </div>
-            </div>
-            <div className="p-3 bg-blue-100 rounded-full">
-              <span className="text-2xl">��</span>
-            </div>
+      <section className="modern-card p-6">
+        <div className="flex flex-wrap items-center justify-between gap-4 mb-4">
+          <div>
+            <h2 className="text-xl font-semibold">Прогноз остатков</h2>
+            <p className="text-sm text-gray-500">Продажи за 28 дней, уровень сервиса 95%. Точка заказа = спрос × срок поставки + страховой запас.</p>
           </div>
+          <label className="text-sm flex items-center gap-2">
+            Срок поставки, дней
+            <input type="number" min={1} max={120} className="input-modern w-20" value={leadTime} onChange={(e) => setLeadTime(Number(e.target.value) || 14)} />
+          </label>
         </div>
+        {forecast.isLoading ? (
+          <LoadingSpinner size="sm" />
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="min-w-full text-sm">
+              <thead>
+                <tr className="text-left text-xs uppercase text-gray-500">
+                  <th className="px-3 py-2">Товар</th>
+                  <th className="px-3 py-2 text-right">Остаток</th>
+                  <th className="px-3 py-2 text-right">Продажи/день</th>
+                  <th className="px-3 py-2 text-right">Хватит, дн.</th>
+                  <th className="px-3 py-2 text-right">Точка заказа</th>
+                  <th className="px-3 py-2 text-right">Заказать</th>
+                  <th className="px-3 py-2">Статус</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
+                {forecast.data?.map((r) => (
+                  <tr key={r.productId}>
+                    <td className="px-3 py-2">
+                      <div className="font-medium">{r.name}</div>
+                      <div className="text-xs text-gray-500">{r.sku}</div>
+                    </td>
+                    <td className="px-3 py-2 text-right">{r.available}</td>
+                    <td className="px-3 py-2 text-right">{r.avgDailySales}</td>
+                    <td className="px-3 py-2 text-right">{r.daysOfStock ?? '∞'}</td>
+                    <td className="px-3 py-2 text-right">{r.reorderPoint}</td>
+                    <td className="px-3 py-2 text-right font-semibold">{r.recommendedOrderQty || '—'}</td>
+                    <td className="px-3 py-2">
+                      <span className={`text-xs px-2 py-1 rounded-full whitespace-nowrap ${FORECAST_LABEL[r.status].className}`}>{FORECAST_LABEL[r.status].text}</span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
 
-        <div className="bg-white p-6 rounded-lg shadow-lg border-l-4 border-purple-500">
-          <div className="flex items-center justify-between">
-            <div>
-              <h3 className="text-lg font-semibold text-gray-900 mb-2">Клиенты</h3>
-              <p className="text-3xl font-bold text-purple-600">{formatNumber(analytics?.customers.total || 0)}</p>
-              <div className="flex items-center mt-2">
-                <span className="text-sm font-medium text-green-600">+{analytics?.customers.new || 0}</span>
-                <span className="text-sm text-gray-500 ml-2">новых клиентов</span>
-              </div>
-            </div>
-            <div className="p-3 bg-purple-100 rounded-full">
-              <span className="text-2xl">��</span>
-            </div>
+      <section className="modern-card p-6">
+        <h2 className="text-xl font-semibold">Прибыльность товаров</h2>
+        <p className="text-sm text-gray-500 mb-4">
+          По цене, себестоимости и комиссии из карточек; налоговый режим компании: {profit.data?.taxRegime ?? '—'}, НДС {profit.data?.vatRate ?? 0}%. Подробный расчёт —
+          в разделе «Юнит-экономика».
+        </p>
+        {profit.isLoading ? (
+          <LoadingSpinner size="sm" />
+        ) : !profit.data?.rows.length ? (
+          <p className="text-gray-500">Заполните цену продажи и себестоимость в карточках товаров.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="min-w-full text-sm">
+              <thead>
+                <tr className="text-left text-xs uppercase text-gray-500">
+                  <th className="px-3 py-2">Товар</th>
+                  <th className="px-3 py-2 text-right">Цена</th>
+                  <th className="px-3 py-2 text-right">Прибыль/ед.</th>
+                  <th className="px-3 py-2 text-right">Маржа</th>
+                  <th className="px-3 py-2 text-right">ROI</th>
+                  <th className="px-3 py-2 text-right">Безубыточность</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
+                {profit.data.rows.map((r) => (
+                  <tr key={r.productId} className={r.netProfit < 0 ? 'bg-red-50 dark:bg-red-900/10' : ''}>
+                    <td className="px-3 py-2">
+                      <div className="font-medium">{r.name}</div>
+                      <div className="text-xs text-gray-500">{r.sku}</div>
+                    </td>
+                    <td className="px-3 py-2 text-right">{rub(r.price)}</td>
+                    <td className={`px-3 py-2 text-right font-semibold ${r.netProfit < 0 ? 'text-red-700' : 'text-green-700'}`}>{rub(r.netProfit)}</td>
+                    <td className="px-3 py-2 text-right">{r.marginPercent}%</td>
+                    <td className="px-3 py-2 text-right">{r.roiPercent}%</td>
+                    <td className="px-3 py-2 text-right">{r.breakEvenPrice ? rub(r.breakEvenPrice) : '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
-        </div>
-
-        <div className="bg-white p-6 rounded-lg shadow-lg border-l-4 border-orange-500">
-          <div className="flex items-center justify-between">
-            <div>
-              <h3 className="text-lg font-semibold text-gray-900 mb-2">Товары</h3>
-              <p className="text-3xl font-bold text-orange-600">{formatNumber(analytics?.products.total || 0)}</p>
-              <div className="flex items-center mt-2">
-                <span className="text-sm font-medium text-red-600">{analytics?.inventory.lowStock || 0}</span>
-                <span className="text-sm text-gray-500 ml-2">с низким остатком</span>
-              </div>
-            </div>
-            <div className="p-3 bg-orange-100 rounded-full">
-              <span className="text-2xl">��</span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Charts Section */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 mb-8">
-        {/* Revenue Chart */}
-        <div className="bg-white rounded-lg shadow-lg p-6">
-          <div className="flex justify-between items-center mb-6">
-            <h3 className="text-lg font-semibold text-gray-900">Динамика выручки</h3>
-            <div className="flex space-x-2">
-              <button
-                onClick={() => setActiveChart('revenue')}
-                className={`px-3 py-1 rounded text-sm font-medium ${
-                  activeChart === 'revenue' 
-                    ? 'bg-blue-100 text-blue-700' 
-                    : 'text-gray-500 hover:text-gray-700'
-                }`}
-              >
-                Выручка
-              </button>
-              <button
-                onClick={() => setActiveChart('orders')}
-                className={`px-3 py-1 rounded text-sm font-medium ${
-                  activeChart === 'orders' 
-                    ? 'bg-blue-100 text-blue-700' 
-                    : 'text-gray-500 hover:text-gray-700'
-                }`}
-              >
-                Заказы
-              </button>
-            </div>
-          </div>
-          <div className="h-64 flex items-center justify-center bg-gray-50 rounded-lg">
-            <div className="text-center">
-              <div className="text-4xl mb-2">📊</div>
-              <p className="text-gray-600">График {activeChart === 'revenue' ? 'выручки' : 'заказов'}</p>
-              <p className="text-sm text-gray-500">Интеграция с Chart.js будет добавлена</p>
-            </div>
-          </div>
-        </div>
-
-        {/* Top Products */}
-        <div className="bg-white rounded-lg shadow-lg p-6">
-          <h3 className="text-lg font-semibold text-gray-900 mb-6">Топ товаров</h3>
-          <div className="space-y-4">
-            {analytics?.products.topSelling.map((product, index) => (
-              <div key={index} className="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
-                <div className="flex items-center space-x-3">
-                  <div className="w-8 h-8 bg-blue-100 rounded-full flex items-center justify-center text-sm font-bold text-blue-600">
-                    {index + 1}
-                  </div>
-                  <div>
-                    <p className="font-medium text-gray-900">{product.name}</p>
-                    <p className="text-sm text-gray-500">{product.sales} продаж</p>
-                  </div>
-                </div>
-                <div className="text-right">
-                  <p className="font-semibold text-gray-900">{formatCurrency(product.revenue)}</p>
-                  <div className="w-24 bg-gray-200 rounded-full h-2 mt-1">
-                    <div 
-                      className="bg-blue-600 h-2 rounded-full" 
-                      style={{ width: `${(product.revenue / (analytics?.products.topSelling[0]?.revenue || 1)) * 100}%` }}
-                    ></div>
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      {/* Additional Analytics */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-        {/* Customer Analytics */}
-        <div className="bg-white rounded-lg shadow-lg p-6">
-          <h3 className="text-lg font-semibold text-gray-900 mb-4">Аналитика клиентов</h3>
-          <div className="space-y-4">
-            <div className="flex justify-between items-center">
-              <span className="text-gray-600">Всего клиентов</span>
-              <span className="font-semibold">{formatNumber(analytics?.customers.total || 0)}</span>
-            </div>
-            <div className="flex justify-between items-center">
-              <span className="text-gray-600">Новых клиентов</span>
-              <span className="font-semibold text-green-600">+{analytics?.customers.new || 0}</span>
-            </div>
-            <div className="flex justify-between items-center">
-              <span className="text-gray-600">Возвращающихся</span>
-              <span className="font-semibold text-blue-600">{analytics?.customers.returning || 0}</span>
-            </div>
-            <div className="pt-4 border-t">
-              <div className="text-sm text-gray-500 mb-2">Конверсия</div>
-              <div className="text-2xl font-bold text-purple-600">12.5%</div>
-            </div>
-          </div>
-        </div>
-
-        {/* Inventory Analytics */}
-        <div className="bg-white rounded-lg shadow-lg p-6">
-          <h3 className="text-lg font-semibold text-gray-900 mb-4">Аналитика склада</h3>
-          <div className="space-y-4">
-            <div className="flex justify-between items-center">
-              <span className="text-gray-600">Общая стоимость</span>
-              <span className="font-semibold">{formatCurrency(analytics?.inventory.totalValue || 0)}</span>
-            </div>
-            <div className="flex justify-between items-center">
-              <span className="text-gray-600">Низкий остаток</span>
-              <span className="font-semibold text-red-600">{analytics?.inventory.lowStock || 0}</span>
-            </div>
-            <div className="flex justify-between items-center">
-              <span className="text-gray-600">Оборачиваемость</span>
-              <span className="font-semibold text-green-600">{analytics?.inventory.turnover || 0}x</span>
-            </div>
-            <div className="pt-4 border-t">
-              <div className="text-sm text-gray-500 mb-2">Эффективность</div>
-              <div className="text-2xl font-bold text-green-600">85%</div>
-            </div>
-          </div>
-        </div>
-
-        {/* Quick Actions */}
-        <div className="bg-white rounded-lg shadow-lg p-6">
-          <h3 className="text-lg font-semibold text-gray-900 mb-4">Быстрые действия</h3>
-          <div className="space-y-3">
-            <button className="w-full p-3 text-left bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors">
-              <div className="flex items-center space-x-3">
-                <span className="text-xl">📊</span>
-                <span className="font-medium">Создать отчет</span>
-              </div>
-            </button>
-            <button className="w-full p-3 text-left bg-green-50 hover:bg-green-100 rounded-lg transition-colors">
-              <div className="flex items-center space-x-3">
-                <span className="text-xl">📈</span>
-                <span className="font-medium">Прогноз продаж</span>
-              </div>
-            </button>
-            <button className="w-full p-3 text-left bg-purple-50 hover:bg-purple-100 rounded-lg transition-colors">
-              <div className="flex items-center space-x-3">
-                <span className="text-xl">🎯</span>
-                <span className="font-medium">Анализ клиентов</span>
-              </div>
-            </button>
-            <button className="w-full p-3 text-left bg-orange-50 hover:bg-orange-100 rounded-lg transition-colors">
-              <div className="flex items-center space-x-3">
-                <span className="text-xl">📦</span>
-                <span className="font-medium">Оптимизация склада</span>
-              </div>
-            </button>
-          </div>
-        </div>
-      </div>
+        )}
+      </section>
     </div>
   );
 };

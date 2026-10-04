@@ -1,56 +1,23 @@
-import { startBot, stopBot } from './bot';
-import { logger } from './utils/logger';
+import { createBot } from './bot';
+import { logger } from './logger';
 
-// Функция запуска приложения
-async function main() {
-  try {
-    logger.info('Starting OstatokPro Telegram Bot...');
-    
-    // Запускаем бота
-    await startBot();
-    
-    logger.info('OstatokPro Telegram Bot is running');
-    
-  } catch (error) {
-    logger.error('Failed to start Telegram Bot', {
-      error: error instanceof Error ? error.message : 'Unknown error',
-      stack: error instanceof Error ? error.stack : undefined
-    });
-    
-    process.exit(1);
-  }
-}
+const bot = createBot();
 
-// Обработка сигналов завершения
-process.on('SIGTERM', async () => {
-  logger.info('SIGTERM received, shutting down gracefully');
-  await stopBot();
-  process.exit(0);
-});
+bot.telegram
+  .setMyCommands([
+    { command: 'status', description: 'Сводка за 30 дней' },
+    { command: 'today', description: 'Заказы за сегодня' },
+    { command: 'stock', description: 'Что скоро закончится' },
+    { command: 'sync', description: 'Синхронизировать маркетплейсы' },
+    { command: 'help', description: 'Помощь' },
+  ])
+  .catch((e) => logger.warn('setMyCommands не выполнен', { error: (e as Error).message }));
 
-process.on('SIGINT', async () => {
-  logger.info('SIGINT received, shutting down gracefully');
-  await stopBot();
-  process.exit(0);
-});
-
-// Обработка необработанных ошибок
-process.on('uncaughtException', (error) => {
-  logger.error('Uncaught Exception', { 
-    error: error.message, 
-    stack: error.stack 
-  });
+// long polling; для webhook используйте bot.launch({ webhook: { domain, port } })
+bot.launch(() => logger.info('🤖 Telegram-бот запущен')).catch((e) => {
+  logger.error('Не удалось запустить бота', { error: (e as Error).message });
   process.exit(1);
 });
 
-process.on('unhandledRejection', (reason, promise) => {
-  logger.error('Unhandled Rejection', { reason, promise });
-  process.exit(1);
-});
-
-// Запускаем приложение
-if (require.main === module) {
-  main();
-}
-
-export { main }; 
+process.once('SIGINT', () => bot.stop('SIGINT'));
+process.once('SIGTERM', () => bot.stop('SIGTERM'));

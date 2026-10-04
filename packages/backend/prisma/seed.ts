@@ -1,88 +1,61 @@
+/**
+ * Демо-данные для локальной разработки: компания, администратор и несколько товаров.
+ * Пароль берётся из SEED_ADMIN_PASSWORD (по умолчанию генерируется и печатается в консоль).
+ * Не запускайте в продакшене.
+ */
 import { PrismaClient } from '@prisma/client';
-import bcrypt from 'bcrypt';
+import bcrypt from 'bcryptjs';
+import crypto from 'crypto';
 
 const prisma = new PrismaClient();
 
 async function main() {
-  console.log('🌱 Starting database seeding...');
+  if (process.env['NODE_ENV'] === 'production') throw new Error('Seed запрещён в production');
 
-  // Создаем дефолтную компанию
-  const defaultCompany = await (prisma.company as any).upsert({
-    where: { id: 'default-company-id' },
-    update: {},
-    create: {
-      id: 'default-company-id',
-      name: 'Default Company',
-      status: 'ACTIVE',
-      email: 'default@company.com',
-      timezone: 'Europe/Moscow',
-      currency: 'RUB',
-      language: 'ru',
-      maxUsers: 5,
-      maxProducts: 1000,
-      maxWarehouses: 3,
-      storageLimitGb: 10,
-      tags: []
-    }
+  const email = process.env['SEED_ADMIN_EMAIL'] ?? 'admin@ostatokpro.local';
+  const password = process.env['SEED_ADMIN_PASSWORD'] ?? crypto.randomBytes(9).toString('base64url');
+
+  const existing = await prisma.user.findUnique({ where: { email } });
+  if (existing) {
+    console.log(`Пользователь ${email} уже существует — пропускаю`);
+    return;
+  }
+
+  const company = await prisma.company.create({ data: { name: 'Демо-компания', taxRegime: 'USN_INCOME', vatRate: 0 } });
+  const user = await prisma.user.create({
+    data: { email, password: await bcrypt.hash(password, 12), name: 'Администратор', role: 'ADMIN', companyId: company.id },
   });
 
-  console.log('✅ Default company created:', defaultCompany.name);
+  const demo = [
+    { sku: 'TSHIRT-BLK-M', name: 'Футболка чёрная, M', barcode: '4600000000015', costPrice: 350, sellingPrice: 1290, marketplaceCommission: 19, qty: 40 },
+    { sku: 'MUG-WHT-300', name: 'Кружка белая 300 мл', barcode: '4600000000022', costPrice: 120, sellingPrice: 590, marketplaceCommission: 17, qty: 120 },
+    { sku: 'CASE-IP15-CLR', name: 'Чехол прозрачный iPhone 15', barcode: '4600000000039', costPrice: 60, sellingPrice: 490, marketplaceCommission: 21, qty: 3 },
+  ];
+  for (const d of demo) {
+    const p = await prisma.product.create({
+      data: {
+        userId: user.id,
+        sku: d.sku,
+        name: d.name,
+        barcode: d.barcode,
+        costPrice: d.costPrice,
+        sellingPrice: d.sellingPrice,
+        marketplaceCommission: d.marketplaceCommission,
+        packagingCost: 25,
+        shippingCost: 80,
+        inventory: { create: { userId: user.id, quantity: d.qty, availableQuantity: d.qty, minQuantity: 5 } },
+      },
+    });
+    await prisma.stockMovement.create({ data: { userId: user.id, productId: p.id, delta: d.qty, reason: 'INVENTORY', source: 'MANUAL', quantityAfter: d.qty } });
+  }
 
-
-  // Хешируем пароль для тестовых пользователей
-  const hashedPassword = await bcrypt.hash('password123', 12);
-
-  // Создаем админа в дефолтной компании
-  const adminUser = await (prisma.user as any).upsert({
-    where: { email: 'admin@ostatokpro.com' },
-    update: {},
-    create: {
-      email: 'admin@ostatokpro.com',
-      password: hashedPassword,
-      firstName: 'Администратор',
-      lastName: 'Системы',
-      role: 'ADMIN',
-      status: 'ACTIVE',
-      subscription: 'FREE',
-      companyId: defaultCompany.id
-    }
-  });
-
-  console.log('✅ Admin user created:', adminUser.email);
-
-  // Создаем обычного пользователя в дефолтной компании
-  const regularUser = await (prisma.user as any).upsert({
-    where: { email: 'user@ostatokpro.com' },
-    update: {},
-    create: {
-      email: 'user@ostatokpro.com',
-      password: hashedPassword,
-      firstName: 'Пользователь',
-      lastName: 'Тестовый',
-      role: 'EMPLOYEE',
-      status: 'ACTIVE',
-      subscription: 'FREE',
-      companyId: defaultCompany.id
-    }
-  });
-
-  console.log('✅ Regular user created:', regularUser.email);
-
-
-
-  // Склады временно отключены - модель warehouse не существует
-
-  console.log('🎉 Database seeding completed successfully!');
-  console.log('\n📋 Default credentials:');
-  console.log('Admin: admin@ostatokpro.com / password123');
-  console.log('User: user@ostatokpro.com / password123');
+  console.log('✅ Демо-данные созданы');
+  console.log(`   Вход: ${email} / ${password}`);
 }
 
 main()
   .catch((e) => {
-    console.error('❌ Error during seeding:', e);
+    console.error(e);
     process.exit(1);
   })
-  .finally(async () => {
-    await prisma.$disconnect();
-  }); 
+  .finally(() => prisma.$disconnect());

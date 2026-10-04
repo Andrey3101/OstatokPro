@@ -1,87 +1,38 @@
-import express from 'express';
+import { Router } from 'express';
+import { prisma } from '../database/connection';
 import { authMiddleware } from '../middleware/authMiddleware';
-import { validateRequest, sanitizeRequest, validateParams } from '../middleware/zodValidation';
-import { warehouseController } from '../controllers/warehouseController';
-import { z } from 'zod';
+import { asyncHandler } from '../utils/asyncHandler';
+import { createMarketplaceClient } from '../integrations';
 
-// Схемы валидации для warehouse
-const WarehouseSchema = z.object({
-  name: z.string().min(1, 'Название склада обязательно'),
-  address: z.string().optional(),
-  city: z.string().optional(),
-  country: z.string().optional(),
-  type: z.string().optional(),
-  capacity: z.number().positive().optional(),
-  description: z.string().optional(),
-});
-
-const WarehouseIdSchema = z.object({
-  id: z.string().min(1, 'ID склада обязателен'),
-});
-
-const PaginationSchema = z.object({
-  page: z.coerce.number().int().positive().default(1),
-  limit: z.coerce.number().int().min(1).max(100).default(20),
-  search: z.string().optional(),
-});
-
-const router = express.Router();
-
-// Аутентификация для всех маршрутов
+/**
+ * Склады продавца в кабинетах маркетплейсов (FBS/DBS). Для каждой интеграции выбирается
+ * склад, на который выгружается единый остаток (MarketplaceIntegration.warehouseId).
+ */
+const router = Router();
 router.use(authMiddleware.authenticate);
 
-// Получить все склады пользователя
-router.get('/', 
-  validateRequest(PaginationSchema),
-  warehouseController.getWarehouses
+router.get(
+  '/',
+  asyncHandler(async (req, res) => {
+    const integrations = await prisma.marketplaceIntegration.findMany({ where: { userId: req.user!.userId, status: { not: 'INACTIVE' } } });
+    const result = await Promise.all(
+      integrations.map(async (i) => {
+        try {
+          const warehouses = await createMarketplaceClient(i).listWarehouses();
+          return {
+            integrationId: i.id,
+            integrationName: i.name,
+            marketplace: i.type,
+            selectedWarehouseId: i.type === 'YANDEX_MARKET' ? i.campaignId : i.warehouseId,
+            warehouses,
+          };
+        } catch (error) {
+          return { integrationId: i.id, integrationName: i.name, marketplace: i.type, selectedWarehouseId: i.warehouseId, warehouses: [], error: (error as Error).message };
+        }
+      }),
+    );
+    res.json({ success: true, data: result });
+  }),
 );
 
-// Создать новый склад
-router.post('/',
-  sanitizeRequest(),
-  validateRequest(WarehouseSchema),
-  warehouseController.createWarehouse
-);
-
-// Получить склад по ID
-router.get('/:id',
-  validateParams(WarehouseIdSchema),
-  warehouseController.getWarehouses
-);
-
-// Обновить склад
-router.put('/:id',
-  validateParams(WarehouseIdSchema),
-  sanitizeRequest(),
-  validateRequest(WarehouseSchema.partial()),
-  warehouseController.updateWarehouse
-);
-
-// Удалить склад
-router.delete('/:id',
-  validateParams(WarehouseIdSchema),
-  warehouseController.deleteWarehouse
-);
-
-// Получить локации склада
-router.get('/:id/locations',
-  validateParams(WarehouseIdSchema),
-  validateRequest(PaginationSchema),
-  warehouseController.getWarehouseLocations
-);
-
-// Создать локацию в складе
-router.post('/:id/locations',
-  validateParams(WarehouseIdSchema),
-  sanitizeRequest(),
-  validateRequest(WarehouseSchema),
-  warehouseController.createLocation
-);
-
-// Получить статистику склада
-router.get('/:id/statistics',
-  validateParams(WarehouseIdSchema),
-  warehouseController.getWarehouseStats
-);
-
-export default router; 
+export default router;

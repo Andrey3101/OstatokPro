@@ -1,161 +1,109 @@
-import axios, { AxiosInstance, AxiosRequestConfig, AxiosResponse, AxiosError } from 'axios';
-import { networkErrorHandler, NetworkError } from '../utils/networkErrorHandler';
+import axios, { AxiosError, AxiosInstance, InternalAxiosRequestConfig } from 'axios';
 
-// Расширенный интерфейс для конфига с дополнительными свойствами
-interface ExtendedAxiosRequestConfig extends AxiosRequestConfig {
-  _retry?: boolean;
-}
-
-// Типы для API ответов
+/** Единый формат ответа API OstatokPro. */
 export interface ApiResponse<T = unknown> {
   success: boolean;
-  data?: T;
+  data: T;
   message?: string;
-  error?: {
-    code: string;
-    message: string;
-    details?: unknown;
-  };
+  error?: { code?: string; message: string; details?: unknown };
 }
 
-export interface PaginatedResponse<T> extends ApiResponse<T[]> {
-  pagination: {
-    page: number;
-    limit: number;
-    total: number;
-    totalPages: number;
-  };
-}
+const ACCESS_KEY = 'op.accessToken';
+const REFRESH_KEY = 'op.refreshToken';
 
-export interface ApiError {
-  message: string;
-  code: string;
-  details?: unknown;
-}
-
-// Создаем экземпляр axios
-const apiClient: AxiosInstance = axios.create({
-  baseURL: (import.meta as any).env?.VITE_API_URL || '/api',
-  timeout: 10000,
-  headers: {
-    'Content-Type': 'application/json',
+/**
+ * Хранение токенов. Access-токен короткоживущий (15 мин); refresh-токен
+ * инвалидируется на сервере при выходе и смене пароля (tokenVersion).
+ */
+export const tokenStore = {
+  get access(): string | null {
+    return localStorage.getItem(ACCESS_KEY);
   },
+  get refresh(): string | null {
+    return localStorage.getItem(REFRESH_KEY);
+  },
+  set(tokens: { accessToken: string; refreshToken?: string }) {
+    localStorage.setItem(ACCESS_KEY, tokens.accessToken);
+    if (tokens.refreshToken) localStorage.setItem(REFRESH_KEY, tokens.refreshToken);
+  },
+  clear() {
+    localStorage.removeItem(ACCESS_KEY);
+    localStorage.removeItem(REFRESH_KEY);
+  },
+};
+
+export const apiClient: AxiosInstance = axios.create({
+  baseURL: import.meta.env.VITE_API_URL || '/api',
+  timeout: 30_000,
+  headers: { 'Content-Type': 'application/json' },
 });
 
-// Интерцептор для добавления токена к запросам
-apiClient.interceptors.request.use(
-  (config) => {
-    const tokens = localStorage.getItem('auth_tokens');
-    if (tokens) {
-      try {
-        const { accessToken } = JSON.parse(tokens);
-        if (accessToken) {
-          config.headers.Authorization = `Bearer ${accessToken}`;
-        }
-      } catch (error) {
-        console.error('Error parsing auth tokens:', error);
-      }
+apiClient.interceptors.request.use((config) => {
+  const token = tokenStore.access;
+  if (token) config.headers.Authorization = `Bearer ${token}`;
+  return config;
+});
+
+type RetriableConfig = InternalAxiosRequestConfig & { _retry?: boolean; _attempt?: number };
+let refreshing: Promise<string | null> | null = null;
+
+async function refreshAccessToken(): Promise<string | null> {
+  const refreshToken = tokenStore.refresh;
+  if (!refreshToken) return null;
+  try {
+    const { data } = await axios.post<ApiResponse<{ accessToken: string; refreshToken: string }>>(
+      `${apiClient.defaults.baseURL}/auth/refresh`,
+      { refreshToken },
+    );
+    tokenStore.set(data.data);
+    return data.data.accessToken;
+  } catch {
+    tokenStore.clear();
+    return null;
+  }
+}
+
+const IDEMPOTENT = new Set(['get', 'head', 'options']);
+
+apiClient.interceptors.response.use(undefined, async (error: AxiosError) => {
+  const original = error.config as RetriableConfig | undefined;
+  if (!original) return Promise.reject(error);
+  const status = error.response?.status;
+
+  // Истёк access-токен — одно обновление на все параллельные запросы
+  if (status === 401 && !original._retry && !original.url?.includes('/auth/')) {
+    original._retry = true;
+    refreshing ??= refreshAccessToken().finally(() => {
+      refreshing = null;
+    });
+    const token = await refreshing;
+    if (token) {
+      original.headers.Authorization = `Bearer ${token}`;
+      return apiClient(original);
     }
-    return config;
-  },
-  (error) => {
+    if (!window.location.pathname.startsWith('/login')) window.location.assign('/login');
     return Promise.reject(error);
   }
-);
 
-// Интерцептор для обработки ответов и ошибок
-apiClient.interceptors.response.use(
-  (response: AxiosResponse) => {
-    // Сбрасываем счетчик попыток для успешного запроса
-    if (response.config.url) {
-      networkErrorHandler.resetRetryCount(response.config.url);
-    }
-    return response;
-  },
-  async (error: AxiosError) => {
-    const originalRequest = error.config as ExtendedAxiosRequestConfig;
-
-    // Обрабатываем сетевую ошибку
-    const networkError = networkErrorHandler.handleNetworkError(error, 'API Request');
-
-    // Если ошибка 401 и это не повторный запрос
-    if (error.response?.status === 401 && !originalRequest._retry) {
-      originalRequest._retry = true;
-
-      try {
-        // Пытаемся обновить токены
-        const tokens = localStorage.getItem('auth_tokens');
-        if (tokens) {
-          const { refreshToken } = JSON.parse(tokens);
-          
-          if (refreshToken) {
-            const refreshResponse = await axios.post(
-              `${apiClient.defaults.baseURL}/auth/refresh`,
-              { refreshToken }
-            );
-
-            if (refreshResponse.data.success) {
-              const { accessToken, refreshToken: newRefreshToken } = refreshResponse.data.data;
-              
-              // Обновляем токены в localStorage
-              localStorage.setItem('auth_tokens', JSON.stringify({
-                accessToken,
-                refreshToken: newRefreshToken
-              }));
-
-              // Повторяем оригинальный запрос с новым токеном
-              if (originalRequest.headers) {
-                originalRequest.headers.Authorization = `Bearer ${accessToken}`;
-              }
-              return apiClient(originalRequest);
-            }
-          }
-        }
-      } catch (refreshError) {
-        // Не удалось обновить токены, очищаем данные и перенаправляем на логин
-        localStorage.removeItem('auth_tokens');
-        localStorage.removeItem('auth_user');
-        localStorage.removeItem('auth_company');
-        
-        // Если мы в браузере, перенаправляем на страницу логина
-        if (typeof window !== 'undefined') {
-          window.location.href = '/login';
-        }
-      }
-    }
-
-    // Проверяем, можно ли повторить запрос
-    if (networkError.retryable && originalRequest.url && networkErrorHandler.canRetry(originalRequest.url)) {
-      const retryDelay = networkErrorHandler.getRetryDelay(originalRequest.url);
-      
-      if (retryDelay > 0) {
-        // Ждем перед повторной попыткой
-        await new Promise(resolve => setTimeout(resolve, retryDelay));
-      }
-
-      // Регистрируем попытку
-      networkErrorHandler.registerRetry(originalRequest.url);
-      
-      // Повторяем запрос
-      return apiClient(originalRequest);
-    }
-
-    // Логируем ошибки для отладки
-    if (error.response) {
-      console.error('API Error:', {
-        status: error.response.status,
-        statusText: error.response.statusText,
-        url: error.config?.url,
-        method: error.config?.method,
-        data: error.response.data,
-        networkError: networkError
-      });
-    }
-
-    return Promise.reject(error);
+  // Повтор только для безопасных запросов (GET) при сетевых сбоях и 502/503/504
+  const method = (original.method ?? 'get').toLowerCase();
+  const transient = !error.response || status === 502 || status === 503 || status === 504;
+  const attempt = original._attempt ?? 0;
+  if (transient && IDEMPOTENT.has(method) && attempt < 2) {
+    original._attempt = attempt + 1;
+    await new Promise((r) => setTimeout(r, 500 * 2 ** attempt));
+    return apiClient(original);
   }
-);
+  return Promise.reject(error);
+});
 
-// Экспорт клиента
-export { apiClient };
-export default apiClient; 
+/** Человекочитаемое сообщение об ошибке API. */
+export function getErrorMessage(error: unknown, fallback = 'Произошла ошибка'): string {
+  const e = error as AxiosError<{ error?: { message?: string } }>;
+  if (e?.response?.data?.error?.message) return e.response.data.error.message;
+  if (e?.code === 'ECONNABORTED') return 'Сервер не ответил вовремя';
+  if (e?.message === 'Network Error') return 'Нет связи с сервером';
+  return fallback;
+}
+
+export default apiClient;

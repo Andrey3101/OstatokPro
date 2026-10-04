@@ -22,7 +22,9 @@ export const redis = new Redis({
 // Функция подключения к Redis
 export async function connectRedis(): Promise<void> {
   try {
-    // Проверка подключения
+    if (redis.status === 'wait' || redis.status === 'end') {
+      await redis.connect();
+    }
     await redis.ping();
     
     logger.info('✅ Redis connected successfully');
@@ -260,23 +262,6 @@ export async function resetCounter(key: string): Promise<void> {
     logger.error('Error resetting counter:', error);
   }
 }
-
-// Graceful shutdown для Redis
-export async function gracefulShutdown(): Promise<void> {
-  logger.info('Shutting down Redis connection...');
-  
-  try {
-    await disconnectRedis();
-    process.exit(0);
-  } catch (error) {
-    logger.error('Error during graceful shutdown:', error);
-    process.exit(1);
-  }
-}
-
-// Обработка сигналов завершения
-process.on('SIGINT', gracefulShutdown);
-process.on('SIGTERM', gracefulShutdown);
 
 // Экспорт для использования в других модулях
 export default redis; 

@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { aiController } from '../controllers/aiController';
 import { authMiddleware } from '../middleware/authMiddleware';
-import { apiRateLimit } from '../middleware/rateLimit';
+import { createRateLimit } from '../middleware/rateLimit';
 
 const router = Router();
 
@@ -9,7 +9,7 @@ const router = Router();
 router.use(authMiddleware.authenticate);
 
 // Rate limiting для AI запросов (более строгий лимит)
-router.use(apiRateLimit);
+router.use(createRateLimit({ windowMs: 60_000, max: 20, message: 'Слишком много запросов к AI, подождите минуту' }));
 
 // Тестовый endpoint для проверки подключения
 router.get('/test', aiController.testConnection);
@@ -211,7 +211,7 @@ router.get('/config', async (_req, res) => {
 router.put('/config', async (req, res) => {
   try {
     // Проверяем права администратора
-    if (!req.user || req.user.role !== 'admin') {
+    if (!req.user || req.user.role !== 'ADMIN') {
       return res.status(403).json({
         success: false,
         error: { message: 'Admin access required' }

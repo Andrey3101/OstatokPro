@@ -1,544 +1,269 @@
-import { PrismaClient } from '@prisma/client';
+import { MarketplaceIntegration, Prisma } from '@prisma/client';
+import { allocateStock, demandStats, fillDailySeries, syncSafetyBuffer } from '@ostatokpro/shared';
+import { prisma } from '../database/connection';
+import { config } from '../config';
 import { logger } from '../utils/logger';
-import axios from 'axios';
+import { createMarketplaceClient, MarketplaceOrder, MarketplaceProduct, StockUpdate } from '../integrations';
+import { applyStockChange } from './stockService';
+import { notify } from './notificationService';
 
-const prisma = new PrismaClient();
-
-export interface MarketplaceCredentials {
-  apiKey: string;
-  apiSecret?: string;
-  accessToken?: string;
-  refreshToken?: string;
-}
-
-export interface SyncResult {
-  success: boolean;
-  productsUpdated: number;
-  ordersUpdated: number;
-  errors: string[];
-  lastSync: Date;
-}
-
-export interface MarketplaceProduct {
-  id: string;
-  sku: string;
-  name: string;
-  price: number;
-  stock: number;
-  status: string;
+export interface SyncReport {
+  integrationId: string;
   marketplace: string;
+  productsLinked: number;
+  productsCreated: number;
+  ordersImported: number;
+  stockMovements: number;
+  stocksPushed: number;
+  errors: string[];
 }
 
-export interface MarketplaceOrder {
-  id: string;
-  orderNumber: string;
-  status: string;
-  totalAmount: number;
-  items: Array<{
-    sku: string;
-    quantity: number;
-    price: number;
-  }>;
-  customerInfo: any;
-  createdAt: Date;
+/** Схемы, при которых товар отгружается с собственного склада продавца. */
+const OWN_STOCK_SCHEMES = new Set(['FBS', 'DBS']);
+const DEFAULT_ORDER_LOOKBACK_DAYS = 14;
+
+async function getIntegration(userId: string, integrationId: string): Promise<MarketplaceIntegration> {
+  const integration = await prisma.marketplaceIntegration.findFirst({ where: { id: integrationId, userId } });
+  if (!integration) throw Object.assign(new Error('Интеграция не найдена'), { statusCode: 404 });
+  return integration;
 }
 
-export class MarketplaceSyncService {
-  // Ozon API интеграция
-  static async syncOzon(credentials: MarketplaceCredentials): Promise<SyncResult> {
-    try {
-      logger.info('Starting Ozon sync', { apiKey: credentials.apiKey?.substring(0, 8) + '...' });
-
-      const result: SyncResult = {
-        success: true,
-        productsUpdated: 0,
-        ordersUpdated: 0,
-        errors: [],
-        lastSync: new Date()
-      };
-
-      // Инициализируем Ozon API сервис
-      const { OzonApiService } = await import('./ozonApiService');
-      const ozonApi = new OzonApiService({
-        clientId: credentials.apiKey,
-        apiKey: credentials.apiSecret || ''
-      });
-
-      // Тестируем подключение
-      const isConnected = await ozonApi.testConnection();
-      if (!isConnected) {
-        result.success = false;
-        result.errors.push('Не удалось подключиться к Ozon API');
-        return result;
-      }
-
-      // Синхронизируем товары
-      try {
-        const products = await ozonApi.getProducts(1000);
-        const marketplaceProducts = products.map(product => ({
-          id: product.product_id.toString(),
-          sku: product.offer_id,
-          name: product.name,
-          price: product.price.value,
-          stock: product.stocks[0]?.present || 0,
-          status: product.visible ? 'ACTIVE' : 'INACTIVE',
-          marketplace: 'OZON'
-        }));
-        result.productsUpdated = await this.updateProductsFromMarketplace('OZON', marketplaceProducts);
-      } catch (error) {
-        result.errors.push(`Ошибка синхронизации товаров Ozon: ${error}`);
-      }
-
-      // Синхронизируем заказы
-      try {
-        const orders = await ozonApi.getFbsPostings();
-        const marketplaceOrders = orders.map(order => ({
-          id: order.posting_number,
-          orderNumber: order.order_number,
-          status: order.status,
-          totalAmount: order.total_price,
-          items: order.products.map(product => ({
-            sku: product.offer_id,
-            quantity: product.quantity,
-            price: product.price
-          })),
-          customerInfo: {
-            name: order.customer.name,
-            email: order.customer.email,
-            phone: order.customer.phone
-          },
-          createdAt: new Date(order.created_at)
-        }));
-        result.ordersUpdated = await this.updateOrdersFromMarketplace('OZON', marketplaceOrders);
-      } catch (error) {
-        result.errors.push(`Ошибка синхронизации заказов Ozon: ${error}`);
-      }
-
-      logger.info('Ozon sync completed', result);
-      return result;
-
-    } catch (error) {
-      logger.error('Ozon sync error:', error);
-      return {
-        success: false,
-        productsUpdated: 0,
-        ordersUpdated: 0,
-        errors: [`Общая ошибка синхронизации Ozon: ${error}`],
-        lastSync: new Date()
-      };
-    }
-  }
-
-  // Wildberries API интеграция
-  static async syncWildberries(credentials: MarketplaceCredentials): Promise<SyncResult> {
-    try {
-      logger.info('Starting Wildberries sync', { apiKey: credentials.apiKey?.substring(0, 8) + '...' });
-
-      const result: SyncResult = {
-        success: true,
-        productsUpdated: 0,
-        ordersUpdated: 0,
-        errors: [],
-        lastSync: new Date()
-      };
-
-      // Синхронизируем товары
-      try {
-        const products = await this.fetchWildberriesProducts(credentials.apiKey);
-        result.productsUpdated = await this.updateProductsFromMarketplace('WILDBERRIES', products);
-      } catch (error) {
-        result.errors.push(`Ошибка синхронизации товаров Wildberries: ${error}`);
-      }
-
-      // Синхронизируем заказы
-      try {
-        const orders = await this.fetchWildberriesOrders(credentials.apiKey);
-        result.ordersUpdated = await this.updateOrdersFromMarketplace('WILDBERRIES', orders);
-      } catch (error) {
-        result.errors.push(`Ошибка синхронизации заказов Wildberries: ${error}`);
-      }
-
-      logger.info('Wildberries sync completed', result);
-      return result;
-
-    } catch (error) {
-      logger.error('Wildberries sync error:', error);
-      return {
-        success: false,
-        productsUpdated: 0,
-        ordersUpdated: 0,
-        errors: [`Общая ошибка синхронизации Wildberries: ${error}`],
-        lastSync: new Date()
-      };
-    }
-  }
-
-  // Яндекс.Маркет API интеграция
-  static async syncYandexMarket(credentials: MarketplaceCredentials, campaignId?: string): Promise<SyncResult> {
-    try {
-      logger.info('Starting Yandex Market sync', { apiKey: credentials.apiKey?.substring(0, 8) + '...' });
-
-      const result: SyncResult = {
-        success: true,
-        productsUpdated: 0,
-        ordersUpdated: 0,
-        errors: [],
-        lastSync: new Date()
-      };
-
-      // Проверяем наличие campaign ID
-      if (!campaignId) {
-        result.success = false;
-        result.errors.push('Campaign ID is required for Yandex Market integration');
-        return result;
-      }
-
-      // Инициализируем Yandex Market API сервис
-      const { YandexMarketApiService } = await import('./yandexMarketApiService');
-      const yandexApi = new YandexMarketApiService({
-        clientId: credentials.apiKey,
-        clientSecret: credentials.apiSecret || ''
-      }, campaignId);
-
-      // Тестируем подключение
-      const isConnected = await yandexApi.testConnection();
-      if (!isConnected) {
-        result.success = false;
-        result.errors.push('Не удалось подключиться к Yandex Market API');
-        return result;
-      }
-
-      // Синхронизируем товары
-      try {
-        const products = await yandexApi.getAllProducts();
-        const marketplaceProducts = products.map(item => ({
-          id: item.offer?.shopSku,
-          sku: item.offer?.shopSku,
-          name: item.offer?.name,
-          price: item.offer?.price?.value || 0,
-          stock: item.offer?.stock?.count || 0,
-          status: item.offer?.status === 'ACTIVE' ? 'ACTIVE' : 'INACTIVE',
-          marketplace: 'YANDEX_MARKET'
-        }));
-        result.productsUpdated = await this.updateProductsFromMarketplace('YANDEX_MARKET', marketplaceProducts);
-      } catch (error) {
-        result.errors.push(`Ошибка синхронизации товаров Яндекс.Маркет: ${error}`);
-      }
-
-      // Синхронизируем заказы
-      try {
-        const orders = await yandexApi.getAllOrders();
-        const marketplaceOrders = orders.map(order => ({
-          id: order.id,
-          orderNumber: order.orderNumber,
-          status: order.status,
-          totalAmount: order.totalAmount?.value || 0,
-          items: order.items?.map(item => ({
-            sku: item.offer?.shopSku,
-            quantity: item.count,
-            price: item.price?.value || 0
-          })) || [],
-          customerInfo: {
-            name: order.buyer?.name,
-            email: order.buyer?.email,
-            phone: order.buyer?.phone
-          },
-          createdAt: new Date(order.createdAt)
-        }));
-        result.ordersUpdated = await this.updateOrdersFromMarketplace('YANDEX_MARKET', marketplaceOrders);
-      } catch (error) {
-        result.errors.push(`Ошибка синхронизации заказов Яндекс.Маркет: ${error}`);
-      }
-
-      logger.info('Yandex Market sync completed', result);
-      return result;
-
-    } catch (error) {
-      logger.error('Yandex Market sync error:', error);
-      return {
-        success: false,
-        productsUpdated: 0,
-        ordersUpdated: 0,
-        errors: [`Общая ошибка синхронизации Яндекс.Маркет: ${error}`],
-        lastSync: new Date()
-      };
-    }
-  }
-
-  // Удалены устаревшие методы Ozon API - теперь используется OzonApiService
-
-  // Получение товаров Wildberries
-  private static async fetchWildberriesProducts(apiKey: string): Promise<MarketplaceProduct[]> {
-    try {
-      const response = await axios.get('https://suppliers-api.wildberries.ru/content/v1/cards/cursor/list', {
-        headers: {
-          'Authorization': apiKey,
-          'Content-Type': 'application/json'
-        },
-        params: {
-          limit: 1000
-        }
-      });
-
-      return response.data.data?.map((item: any) => ({
-        id: item.nmID?.toString(),
-        sku: item.vendorCode,
-        name: item.name,
-        price: item.price || 0,
-        stock: item.stocks?.[0]?.quantity || 0,
-        status: item.active ? 'ACTIVE' : 'INACTIVE',
-        marketplace: 'WILDBERRIES'
-      })) || [];
-    } catch (error) {
-      logger.error('Fetch Wildberries products error:', error);
-      throw error;
-    }
-  }
-
-  // Получение заказов Wildberries
-  private static async fetchWildberriesOrders(apiKey: string): Promise<MarketplaceOrder[]> {
-    try {
-      const response = await axios.get('https://suppliers-api.wildberries.ru/api/v3/orders', {
-        headers: {
-          'Authorization': apiKey,
-          'Content-Type': 'application/json'
-        },
-        params: {
-          limit: 1000,
-          dateFrom: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString()
-        }
-      });
-
-      return response.data.data?.map((order: any) => ({
-        id: order.orderId?.toString(),
-        orderNumber: order.orderNumber,
-        status: order.status,
-        totalAmount: order.totalPrice || 0,
-        items: order.products?.map((product: any) => ({
-          sku: product.vendorCode,
-          quantity: product.quantity,
-          price: product.price
-        })) || [],
-        customerInfo: {
-          name: order.customer?.name,
-          email: order.customer?.email,
-          phone: order.customer?.phone
-        },
-        createdAt: new Date(order.createdAt)
-      })) || [];
-    } catch (error) {
-      logger.error('Fetch Wildberries orders error:', error);
-      throw error;
-    }
-  }
-
-
-  // Обновление товаров из маркетплейса
-  private static async updateProductsFromMarketplace(_marketplace: string, products: MarketplaceProduct[]): Promise<number> {
-    let updatedCount = 0;
-
-    for (const marketplaceProduct of products) {
-      try {
-        // Ищем товар по SKU
-        const existingProduct = await (prisma.product as any).findFirst({
-          where: {
-            sku: marketplaceProduct.sku
-          }
-        });
-
-        if (existingProduct) {
-          // Обновляем информацию о товаре
-          await (prisma.product as any).update({
-            where: { id: existingProduct.id },
-            data: {
-              name: marketplaceProduct.name,
-              sellingPrice: marketplaceProduct.price,
-              status: marketplaceProduct.status
-            }
-          });
-
-          // Обновляем остатки в инвентаре
-          await (prisma.inventory as any).upsert({
-            where: {
-              productId: existingProduct.id
-            },
-            update: {
-              quantity: marketplaceProduct.stock,
-              lastUpdated: new Date()
-            },
-            create: {
-              productId: existingProduct.id,
-              userId: existingProduct.userId,
-              quantity: marketplaceProduct.stock,
-              availableQuantity: marketplaceProduct.stock,
-              reservedQuantity: 0,
-              minQuantity: 0,
-              lastUpdated: new Date()
-            }
-          });
-
-          updatedCount++;
-        }
-      } catch (error) {
-        logger.error(`Error updating product ${marketplaceProduct.sku}:`, error);
-      }
+/** Сопоставление карточек маркетплейса с товарами продавца (по ссылке → артикулу → штрихкоду). */
+async function linkProducts(integration: MarketplaceIntegration, items: MarketplaceProduct[], report: SyncReport) {
+  const userId = integration.userId;
+  for (const item of items) {
+    if (!item.offerId) continue;
+    const existingLink = await prisma.marketplaceProductLink.findUnique({
+      where: { integrationId_offerId: { integrationId: integration.id, offerId: item.offerId } },
+    });
+    const linkData = {
+      externalId: item.externalId ?? null,
+      chrtId: item.chrtId ?? null,
+      barcode: item.barcode ?? null,
+      lastSyncedAt: new Date(),
+    };
+    if (existingLink) {
+      await prisma.marketplaceProductLink.update({ where: { id: existingLink.id }, data: linkData });
+      report.productsLinked++;
+      continue;
     }
 
-    return updatedCount;
-  }
-
-  // Обновление заказов из маркетплейса
-  private static async updateOrdersFromMarketplace(_marketplace: string, orders: MarketplaceOrder[]): Promise<number> {
-    let updatedCount = 0;
-
-    for (const marketplaceOrder of orders) {
-      try {
-        // Проверяем, существует ли заказ
-        const existingOrder = await (prisma.order as any).findFirst({
-          where: {
-            externalId: marketplaceOrder.id,
-            marketplace: _marketplace
-          }
-        });
-
-        if (!existingOrder) {
-          // Создаем новый заказ
-          await (prisma.order as any).create({
-            data: {
-              externalId: marketplaceOrder.id,
-              marketplace: _marketplace,
-              status: marketplaceOrder.status,
-              totalAmount: marketplaceOrder.totalAmount,
-              currency: 'RUB',
-              customerInfo: marketplaceOrder.customerInfo,
-              items: marketplaceOrder.items,
-              createdAt: marketplaceOrder.createdAt
-            }
-          });
-
-          updatedCount++;
-        } else {
-          // Обновляем существующий заказ
-          await (prisma.order as any).update({
-            where: { id: existingOrder.id },
-            data: {
-              status: marketplaceOrder.status,
-              totalAmount: marketplaceOrder.totalAmount,
-              customerInfo: marketplaceOrder.customerInfo,
-              items: marketplaceOrder.items,
-              updatedAt: new Date()
-            }
-          });
-
-          updatedCount++;
-        }
-      } catch (error) {
-        logger.error(`Error updating order ${marketplaceOrder.id}:`, error);
-      }
+    let product = await prisma.product.findUnique({ where: { userId_sku: { userId, sku: item.offerId } } });
+    if (!product && item.barcode) {
+      product = await prisma.product.findFirst({ where: { userId, barcode: item.barcode } });
     }
-
-    return updatedCount;
-  }
-
-  // Тестирование подключения к маркетплейсу
-  static async testConnection(marketplace: string, credentials: MarketplaceCredentials): Promise<boolean> {
-    try {
-      switch (marketplace) {
-        case 'OZON':
-          // Ozon uses API key authentication, no separate token needed
-          const { OzonApiService } = await import('./ozonApiService');
-          const ozonApi = new OzonApiService({
-            clientId: credentials.apiKey,
-            apiKey: credentials.apiSecret || ''
-          });
-          return await ozonApi.testConnection();
-        
-        case 'WILDBERRIES':
-          await this.fetchWildberriesProducts(credentials.apiKey);
-          return true;
-        
-        case 'YANDEX_MARKET':
-          const { YandexMarketApiService } = await import('./yandexMarketApiService');
-          const yandexApi = new YandexMarketApiService({
-            clientId: credentials.apiKey,
-            clientSecret: credentials.apiSecret || ''
-          }, 'test'); // Campaign ID не важен для тестирования токена
-          return await yandexApi.testConnection();
-        
-        default:
-          return false;
-      }
-    } catch (error) {
-      logger.error(`Test connection error for ${marketplace}:`, error);
-      return false;
-    }
-  }
-
-  // Полная синхронизация для пользователя
-  static async syncUserMarketplaces(userId: string): Promise<SyncResult[]> {
-    try {
-      // Получаем все активные интеграции пользователя
-      const integrations = await (prisma.marketplaceIntegration as any).findMany({
-        where: {
+    if (!product) {
+      product = await prisma.product.create({
+        data: {
           userId,
-          status: 'ACTIVE'
-        }
+          sku: item.offerId,
+          name: item.name,
+          ...(item.barcode ? { barcode: item.barcode } : {}),
+          ...(item.price !== undefined ? { sellingPrice: item.price } : {}),
+          marketplace: integration.type,
+          inventory: { create: { userId, quantity: 0, availableQuantity: 0 } },
+        },
       });
+      report.productsCreated++;
+    }
+    await prisma.marketplaceProductLink.create({
+      data: { productId: product.id, integrationId: integration.id, offerId: item.offerId, ...linkData },
+    });
+    report.productsLinked++;
+  }
+}
 
-      const results: SyncResult[] = [];
+async function resolveProductId(integrationId: string, item: MarketplaceOrder['items'][number]): Promise<string | null> {
+  const or: Prisma.MarketplaceProductLinkWhereInput[] = [];
+  if (item.chrtId) or.push({ chrtId: item.chrtId });
+  if (item.offerId) or.push({ offerId: item.offerId });
+  if (item.externalProductId) or.push({ externalId: item.externalProductId });
+  if (item.barcode) or.push({ barcode: item.barcode });
+  if (!or.length) return null;
+  const link = await prisma.marketplaceProductLink.findFirst({ where: { integrationId, OR: or }, select: { productId: true } });
+  return link?.productId ?? null;
+}
 
-      for (const integration of integrations) {
-        const credentials: MarketplaceCredentials = {
-          apiKey: integration.apiKey || '',
-          apiSecret: integration.apiSecret || '',
-          accessToken: integration.accessToken || '',
-          refreshToken: integration.refreshToken || ''
-        };
+/**
+ * Импорт заказов и идемпотентное списание/возврат остатка.
+ * Флаг Order.stockApplied гарантирует, что повторная синхронизация не спишет товар дважды.
+ */
+async function importOrders(integration: MarketplaceIntegration, orders: MarketplaceOrder[], report: SyncReport) {
+  const userId = integration.userId;
+  for (const o of orders) {
+    const order = await prisma.order.upsert({
+      where: { userId_marketplace_externalId: { userId, marketplace: integration.type, externalId: o.externalId } },
+      create: {
+        userId,
+        integrationId: integration.id,
+        marketplace: integration.type,
+        externalId: o.externalId,
+        scheme: o.scheme,
+        status: o.cancelled ? 'CANCELLED' : o.status,
+        totalAmount: o.totalAmount ?? null,
+        currency: o.currency,
+        items: o.items as unknown as Prisma.InputJsonValue,
+        orderedAt: o.orderedAt,
+      },
+      update: { status: o.cancelled ? 'CANCELLED' : o.status, items: o.items as unknown as Prisma.InputJsonValue },
+    });
+    report.ordersImported++;
 
-        let result: SyncResult;
+    if (!OWN_STOCK_SCHEMES.has(o.scheme)) continue;
+    const mustApply = !o.cancelled && !order.stockApplied;
+    const mustRevert = o.cancelled && order.stockApplied;
+    if (!mustApply && !mustRevert) continue;
 
-        switch (integration.type) {
-          case 'OZON':
-            result = await this.syncOzon(credentials);
-            break;
-          case 'WILDBERRIES':
-            result = await this.syncWildberries(credentials);
-            break;
-          case 'YANDEX_MARKET':
-            result = await this.syncYandexMarket(credentials);
-            break;
-          default:
-            result = {
-              success: false,
-              productsUpdated: 0,
-              ordersUpdated: 0,
-              errors: [`Неподдерживаемый тип маркетплейса: ${integration.type}`],
-              lastSync: new Date()
-            };
+    await prisma.$transaction(async (tx) => {
+      for (const item of o.items) {
+        const productId = await resolveProductId(integration.id, item);
+        if (!productId) {
+          report.errors.push(`Заказ ${o.externalId}: не найден товар ${item.offerId ?? item.chrtId ?? item.externalProductId ?? '?'}`);
+          continue;
         }
-
-        // Обновляем время последней синхронизации
-        await (prisma.marketplaceIntegration as any).update({
-          where: { id: integration.id },
-          data: { 
-            updatedAt: new Date(),
-            // Можно добавить поле lastSync в схему
-          }
-        });
-
-        results.push(result);
+        await applyStockChange(
+          {
+            userId,
+            productId,
+            delta: mustApply ? -item.quantity : item.quantity,
+            reason: mustApply ? 'SALE' : 'RETURN',
+            source: 'MARKETPLACE',
+            refId: order.id,
+          },
+          tx,
+        );
+        report.stockMovements++;
       }
+      await tx.order.update({ where: { id: order.id }, data: { stockApplied: mustApply } });
+    });
+  }
+}
 
-      return results;
-    } catch (error) {
-      logger.error('Sync user marketplaces error:', error);
-      return [{
-        success: false,
-        productsUpdated: 0,
-        ordersUpdated: 0,
-        errors: [`Общая ошибка синхронизации: ${error}`],
-        lastSync: new Date()
-      }];
+/**
+ * Выгрузка единого остатка на все подключённые площадки.
+ * Для каждого товара: доступно = остаток − резерв − страховой буфер;
+ * распределение между каналами — по режиму компании (mirror/proportional).
+ * На площадку уходят только изменившиеся значения (экономия квоты API).
+ */
+export async function pushStocks(userId: string, productIds?: string[]): Promise<number> {
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { company: { select: { stockSyncMode: true } } } });
+  const mode = user?.company?.stockSyncMode === 'proportional' ? 'proportional' : 'mirror';
+
+  const integrations = await prisma.marketplaceIntegration.findMany({ where: { userId, status: 'ACTIVE' } });
+  if (!integrations.length) return 0;
+  const byId = new Map(integrations.map((i) => [i.id, i]));
+
+  const products = await prisma.product.findMany({
+    where: { userId, ...(productIds ? { id: { in: productIds } } : {}), marketplaceLinks: { some: {} } },
+    include: { inventory: true, marketplaceLinks: true },
+  });
+
+  const updates = new Map<string, Array<StockUpdate & { linkId: string }>>();
+  const since = new Date(Date.now() - 14 * 24 * 3600 * 1000);
+  for (const p of products) {
+    const links = p.marketplaceLinks.filter((l) => byId.has(l.integrationId));
+    if (!links.length) continue;
+    const available = Math.max(0, (p.inventory?.quantity ?? 0) - (p.inventory?.reservedQuantity ?? 0));
+
+    const sales = await prisma.stockMovement.findMany({
+      where: { userId, productId: p.id, reason: 'SALE', createdAt: { gte: since } },
+      select: { delta: true, createdAt: true },
+    });
+    const series = fillDailySeries(
+      sales.map((s) => ({ date: s.createdAt.toISOString().slice(0, 10), quantity: Math.abs(s.delta) })),
+      since,
+      new Date(),
+    );
+    const channelIds = [...new Set(links.map((l) => l.integrationId))];
+    const buffer = syncSafetyBuffer(demandStats(series).avgDaily, config.sync.lagMinutes, channelIds.length);
+    const allocation = allocateStock(
+      available,
+      channelIds.map((id) => ({ channelId: id, weight: byId.get(id)!.stockWeight })),
+      { mode, safetyBuffer: buffer },
+    );
+
+    for (const link of links) {
+      const qty = allocation[link.integrationId] ?? 0;
+      if (link.lastPushedQty === qty) continue;
+      const list = updates.get(link.integrationId) ?? [];
+      list.push({
+        linkId: link.id,
+        offerId: link.offerId,
+        quantity: qty,
+        ...(link.externalId ? { externalId: link.externalId } : {}),
+        ...(link.chrtId ? { chrtId: link.chrtId } : {}),
+      });
+      updates.set(link.integrationId, list);
     }
   }
+
+  let pushed = 0;
+  for (const [integrationId, items] of updates) {
+    const integration = byId.get(integrationId)!;
+    try {
+      const results = await createMarketplaceClient(integration).updateStocks(items);
+      const okOffers = new Set(results.filter((r) => r.ok).map((r) => r.offerId));
+      for (const item of items.filter((i) => okOffers.has(i.offerId))) {
+        await prisma.marketplaceProductLink.update({ where: { id: item.linkId }, data: { lastPushedQty: item.quantity, lastSyncedAt: new Date() } });
+        pushed++;
+      }
+      const failed = results.filter((r) => !r.ok);
+      if (failed.length) {
+        logger.warn('Часть остатков не выгружена', { integrationId, failed: failed.slice(0, 10) });
+      }
+    } catch (error) {
+      logger.error('Ошибка выгрузки остатков', { integrationId, error: (error as Error).message });
+      await prisma.marketplaceIntegration.update({ where: { id: integrationId }, data: { lastError: (error as Error).message } });
+    }
+  }
+  return pushed;
+}
+
+/** Полная синхронизация одной интеграции: карточки → заказы/списания → выгрузка остатков. */
+export async function syncIntegration(userId: string, integrationId: string): Promise<SyncReport> {
+  const integration = await getIntegration(userId, integrationId);
+  const report: SyncReport = {
+    integrationId,
+    marketplace: integration.type,
+    productsLinked: 0,
+    productsCreated: 0,
+    ordersImported: 0,
+    stockMovements: 0,
+    stocksPushed: 0,
+    errors: [],
+  };
+  const startedAt = new Date();
+  try {
+    const client = createMarketplaceClient(integration);
+    await linkProducts(integration, await client.listProducts(), report);
+
+    const since = integration.lastSyncAt
+      ? new Date(integration.lastSyncAt.getTime() - 24 * 3600 * 1000)
+      : new Date(Date.now() - DEFAULT_ORDER_LOOKBACK_DAYS * 24 * 3600 * 1000);
+    await importOrders(integration, await client.listOrders(since), report);
+
+    report.stocksPushed = await pushStocks(userId);
+    await prisma.marketplaceIntegration.update({
+      where: { id: integration.id },
+      data: { lastSyncAt: startedAt, lastError: report.errors.length ? report.errors.slice(0, 5).join('\n') : null, status: 'ACTIVE' },
+    });
+  } catch (error) {
+    const message = (error as Error).message;
+    report.errors.push(message);
+    await prisma.marketplaceIntegration.update({ where: { id: integration.id }, data: { lastError: message, status: 'ERROR' } });
+    await notify(userId, {
+      title: `Ошибка синхронизации ${integration.name}`,
+      message,
+      data: { integrationId },
+    });
+  }
+  logger.info('Синхронизация завершена', { ...report, errors: report.errors.length });
+  return report;
+}
+
+export async function syncAllForUser(userId: string): Promise<SyncReport[]> {
+  const integrations = await prisma.marketplaceIntegration.findMany({ where: { userId, status: { not: 'INACTIVE' } }, select: { id: true } });
+  const reports: SyncReport[] = [];
+  for (const i of integrations) reports.push(await syncIntegration(userId, i.id));
+  return reports;
 }

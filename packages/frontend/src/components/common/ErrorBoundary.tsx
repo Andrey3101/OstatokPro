@@ -1,5 +1,5 @@
 import React, { Component, ErrorInfo, ReactNode } from 'react';
-import { AlertTriangle, RefreshCw, Home } from 'lucide-react';
+import { ExclamationTriangleIcon, ArrowPathIcon, HomeIcon } from '@heroicons/react/24/outline';
 
 interface Props {
   children: ReactNode;
@@ -50,7 +50,7 @@ export class ErrorBoundary extends Component<Props, State> {
             {/* Иконка ошибки */}
             <div className="mb-8">
               <div className="w-32 h-32 mx-auto bg-gradient-to-br from-red-100 to-red-200 dark:from-red-900/20 dark:to-red-800/20 rounded-full flex items-center justify-center">
-                <AlertTriangle className="w-16 h-16 text-red-500 dark:text-red-400" />
+                <ExclamationTriangleIcon className="w-16 h-16 text-red-500 dark:text-red-400" />
               </div>
             </div>
 
@@ -91,7 +91,7 @@ export class ErrorBoundary extends Component<Props, State> {
                 onClick={this.handleReload}
                 className="w-full bg-red-600 hover:bg-red-700 text-white font-medium py-3 px-6 rounded-lg transition-colors duration-200 flex items-center justify-center space-x-2"
               >
-                <RefreshCw className="w-5 h-5" />
+                <ArrowPathIcon className="w-5 h-5" />
                 <span>Перезагрузить страницу</span>
               </button>
               
@@ -99,7 +99,7 @@ export class ErrorBoundary extends Component<Props, State> {
                 onClick={this.handleGoHome}
                 className="w-full bg-gray-100 hover:bg-gray-200 dark:bg-gray-700 dark:hover:bg-gray-600 text-gray-700 dark:text-gray-300 font-medium py-3 px-6 rounded-lg transition-colors duration-200 flex items-center justify-center space-x-2"
               >
-                <Home className="w-5 h-5" />
+                <HomeIcon className="w-5 h-5" />
                 <span>На главную</span>
               </button>
             </div>

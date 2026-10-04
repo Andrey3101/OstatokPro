@@ -88,10 +88,15 @@ export const ScannerSchema = z.object({
 });
 
 // Request Schemas
+/** Тип сессии определяет влияние скана на остаток (см. backend/services/barcodeScanService.ts). */
+export const ScanSessionKindSchema = z.enum(['RECEIVING', 'SHIPPING', 'RETURN', 'WRITE_OFF', 'INVENTORY']);
+export type ScanSessionKind = z.infer<typeof ScanSessionKindSchema>;
+
 export const CreateScanSessionRequestSchema = z.object({
   name: z.string().min(1, 'Название сессии обязательно'),
   description: z.string().optional(),
-  warehouseId: z.string().uuid(),
+  type: ScanSessionKindSchema.optional(),
+  warehouseId: z.string().optional(),
   scannerId: z.string().uuid().optional(),
   targetProducts: z.array(z.string().uuid()).optional(),
   notes: z.string().optional()

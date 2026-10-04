@@ -1,27 +1,26 @@
 import { Router } from 'express';
 import { scanController } from '../controllers/scanController';
 import { authMiddleware } from '../middleware/authMiddleware';
-import { trialMiddleware } from '../middleware/trialMiddleware';
+import { requireActivePlan } from '../billing/access';
+import { scanRateLimit } from '../middleware/rateLimit';
+import { asyncHandler } from '../utils/asyncHandler';
 
 const router = Router();
 
 // Применяем middleware аутентификации ко всем маршрутам
 router.use(authMiddleware.authenticate);
 
-// Применяем middleware проверки пробного периода
-router.use(trialMiddleware.checkTrialPeriod);
+// Сканирование меняет остатки — нужен активный тариф или пробный период
+router.use(asyncHandler(requireActivePlan));
 
 // Маршруты для сессий сканирования
 router.get('/sessions', scanController.getScanSessions);
-router.post('/sessions', 
-  trialMiddleware.checkFeatureLimit('scans_per_day', 10), // Лимит 10 сессий в день для бесплатных
-  scanController.createScanSession
-);
+router.post('/sessions', scanController.createScanSession);
 router.patch('/sessions/:id/complete', scanController.completeScanSession);
 router.delete('/sessions/:id', scanController.deleteScanSession);
 
 // Маршруты для операций сканирования
-router.post('/scan', scanController.addScanOperation);
+router.post('/scan', scanRateLimit, scanController.addScanOperation);
 router.get('/sessions/:id/operations', scanController.getScanSessionOperations);
 
 // Печать этикетки после сканирования

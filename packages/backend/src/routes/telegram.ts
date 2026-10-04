@@ -1,43 +1,21 @@
 import { Router } from 'express';
-import { telegramController } from '../controllers/telegramController';
+import { telegramController as c } from '../controllers/telegramController';
 import { authMiddleware } from '../middleware/authMiddleware';
-import { sanitizeData } from '../middleware/zodValidation';
+import { asyncHandler } from '../utils/asyncHandler';
 
 const router = Router();
 
-// Роуты для Telegram бота
-router.post('/login', 
-  sanitizeData,
-  telegramController.telegramLogin
-);
+// Вызовы Telegram-бота (сервер-сервер, X-Bot-Secret)
+router.post('/bot/link', authMiddleware.requireBotSecret, asyncHandler(c.botLink));
+router.post('/bot/session', authMiddleware.requireBotSecret, asyncHandler(c.botSession));
+router.post('/bot/unlink', authMiddleware.requireBotSecret, asyncHandler(c.botUnlink));
 
-router.get('/user/:telegramId', 
-  authMiddleware.authenticate,
-  telegramController.getUserByTelegramId
-);
+// Веб-интерфейс
+router.use(authMiddleware.authenticate);
+router.post('/link-token', asyncHandler(c.createLinkToken));
+router.get('/status', asyncHandler(c.status));
+router.post('/notifications', asyncHandler(c.toggleNotifications));
+router.post('/test', asyncHandler(c.sendTest));
+router.delete('/link', asyncHandler(c.unlink));
 
-router.post('/link-account', 
-  sanitizeData,
-  telegramController.linkTelegramAccount
-);
-
-router.post('/unlink-account', 
-  authMiddleware.authenticate,
-  telegramController.unlinkTelegramAccount
-);
-
-router.get('/notifications/:userId', 
-  authMiddleware.authenticate,
-  telegramController.getUserNotifications
-);
-
-router.post('/send-notification', 
-  authMiddleware.authenticate,
-  telegramController.sendNotification
-);
-
-router.get('/bot-status', 
-  telegramController.getBotStatus
-);
-
-export default router; 
+export default router;
